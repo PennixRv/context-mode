@@ -138,6 +138,7 @@ const ALLOWED_FILES = [
   "docs/tasks/input-growth-audit.md",
   "docs/tasks/fresh-device-hook-idempotence.md",
   "docs/tasks/workflow-health-remediation.md",
+  "docs/tasks/workflow-fault-convergence.md",
   // Root files.
   "README.md", "CONTRIBUTING.md", "LICENSE", "stats.json", "package.json", "package-lock.json", "tsconfig.json", ".gitignore", ".gitattributes",
   ...MAIN_TREE_FILES,

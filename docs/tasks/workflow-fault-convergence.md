@@ -17,3 +17,5 @@
 后续类型检查及原生完整 quick gate 通过：unit 3,054 项通过、52 项跳过，ci-checks、gp-cases、prompt-lint、check-removed 全通过；收费 live 按 quick 合同跳过。首轮 `/tmp` 耗尽的失败与迁至 `/var/tmp` 的重跑均保留在根执行记录。整体发布所依赖的 WP2 原生兼容门禁未通过，本组件未发布或安装，不将独立门禁通过扩成整套完成。
 
 上述 WP2 阻断已按根任务的局部修订和真实反例验证解除。版本提升后的正式发布门禁另发现 2 项源码 manifest 版本未同步：`npm version` 只更新 package／lock，不是本组件完整版本入口。`v2.2.1-pennix.2` 保留为失败 tag，未进入 npm 发布；复用既有 `scripts/release/dev-version.mjs` 的 `setVersions` 同步全部来源，改用 `2.2.1-pennix.3`，再做版本提升后的全量、构建及实际 tarball 检查，不跳过或削弱原断言。
+
+beta.3 本地全量 3,054 项通过、52 项跳过，真实 tarball 的 CLI／app-server MCP、恢复与宿主保留通过。提交任务记录后，正式 CI 在 tracked-tree 门禁拒绝该新文件；本地检查运行在文件进入索引之前，遗漏了最终提交集合。按本组件已有任务记录的精确 allow-list 加入这一文件，不放开整个目录，保留任意新路径失败的回归。失败 tag 不覆盖，最终候选改用 `2.2.1-pennix.4`，先将完整交付集合纳入索引再运行全部门禁，避免提交动作改变已验证的文件集合。
