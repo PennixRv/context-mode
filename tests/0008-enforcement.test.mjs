@@ -583,14 +583,21 @@ describe("ADR-0008 read-deny hook text", { concurrency: CONC }, () => {
   });
 
   // D-DU-DENY-1: the Read deny is one line built from the src/prompt/hooks/read-deny.md template:
-  // the exact ctx_execute call for this file, no prose from the tool descriptions. Golden text + byte cap.
+  // Analysis and mandatory full-text consumption remain distinct. Golden text + byte cap.
 
   const SRC = new URL("../src/prompt/hooks/read-deny.md", import.meta.url);
 
   test("D-DU-DENY-1: golden Read deny text", () => {
     assert.equal(READ_DENY_MESSAGE("/repo/big.log", 307200),
-      'context-mode: 307200-byte file, over the one-read limit. Run ctx_execute(language, code, file="/repo/big.log") ' +
-      "and print only the answer.");
+      'context-mode: 307200-byte read over cap. Analyze: ctx_execute(language, code, file="/repo/big.log"); ' +
+      "required full text: read in pages.");
+  });
+
+  test("required full-text reads retain a bounded paging route instead of answer-only extraction", () => {
+    const message = READ_DENY_MESSAGE("/repo/.trellis/workflow.md", 19638);
+    assert.match(message, /ctx_execute/);
+    assert.match(message, /required full text: read in pages/);
+    assert.ok(!message.includes("print only the answer"));
   });
 
   test("D-DU-DENY-1: the template is src/prompt/hooks/read-deny.md, one line, path once", () => {

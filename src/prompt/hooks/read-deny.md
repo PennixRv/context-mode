@@ -1,1 +1,1 @@
-context-mode: {size}-byte file, over the one-read limit. Run ctx_execute(language, code, file="{path}") and print only the answer.
+context-mode: {size}-byte read over cap. Analyze: ctx_execute(language, code, file="{path}"); required full text: read in pages.
