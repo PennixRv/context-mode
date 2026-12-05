@@ -548,7 +548,11 @@ Every number with its reason: [How it works](docs/how-it-works.md). The rules th
 | `ctx_stats` | Shows how much output stayed out of context |
 | `ctx_doctor` | Checks the install; each check prints PASS or a fix command |
 | `ctx_upgrade` | Installs, upgrades or uninstalls; replaces old contextmode entries |
-| `ctx_purge` | Deletes indexed data by session, source or project |
+| `ctx_purge` | Clears session event logs (keeps indexed content), one exact source, or all project data |
+
+`ctx_purge({session:"..."})` deletes only that session's event log; indexed content remains searchable. To remove indexed content, use its exact source handle (`source:"s1"`, for example), or explicitly purge the project. A unique stored label remains accepted; duplicate labels, including labels shared by worktrees, require an exact handle. Search and deletion retain that source ID throughout, rather than selecting every row with the same label.
+
+MCP doctor now repairs indexes only inside a verified SQLite transaction. Failed repair or uncertain ownership preserves the database and its WAL/SHM; it no longer swaps whole databases or falls back to an empty index. The native CLI doctor stays read-only. See [Database recovery](docs/database-recovery.md) before attempting offline recovery.
 
 Three more real calls, from the same live run of Context Mode 2.0.0-next.36 on 2026-11-03 ([calls.json](bench/evidence/terminal-calls-2026-11-03/calls.json)).
 
@@ -586,7 +590,7 @@ Commands in the agent: `/ctx-stats` shows the `ctx_stats` result, `/ctx-doctor` 
 
 ## Security and privacy
 
-- The plugin keeps all its data on your machine, one database per project in `~/.context-mode`, and `ctx_purge` deletes it by session, source or project. Read the [Security guide](https://contextmode.ai/docs/engine/security?utm_source=github&utm_medium=readme&utm_content=security).
+- The plugin keeps all its data on your machine, one database per project in `~/.context-mode`, and `ctx_purge` clears session event logs, one indexed source, or all project data. Session cleanup retains indexed content. Read the [Security guide](https://contextmode.ai/docs/engine/security?utm_source=github&utm_medium=readme&utm_content=security).
 - The plugin has zero telemetry: usage data, events and crash reports stay on your machine. It uses the network for four calls, each one started by you or your agent:
 
 | Call | When | File |

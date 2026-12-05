@@ -212,16 +212,16 @@ export function runDoctorChecks(ctx: ToolContext, adapter: AdapterRow): Promise<
 
 **D8 — `context.db`.** Two independent sub-checks, each its own row-worthy state but folded under one `DoctorRow` id `"D8"` with two possible FAIL causes (PRD §13.118/122 keeps them distinct by cause text):
    1. Read `meta.schema_version` (module `store`). If less than the bundle's expected `SCHEMA_VERSION` → FAIL, detail `"stale schema (v<got>, expected v<want>)"`, fix `"run ctx_upgrade"`.
-   2. Run `PRAGMA integrity_check`. A row other than `"ok"` → FAIL, detail `"integrity_check failed"`, fix `"run ctx_doctor --fix"` is **not offered as a separate CLI** (PRD §13, Q16: no CLI) — the fix text is `"doctor will heal context.db on the next run"`, and this one FAIL is the trigger for the heal action in step 7 below, the sole write exception.
+   2. Run `PRAGMA integrity_check`. A result other than the single row `ok` triggers the restricted transaction repair in step 7. Failure names the offline recovery procedure in `docs/database-recovery.md`; no CLI fix switch is offered.
    If both pass → PASS, detail includes source/chunk counts is **not** D8's job (that is D9).
 
 **D9 — index.** Count rows in `sources` and `chunks` for the current `ctx.project.projectKey`. Zero of either → reported, not silently PASS (closes #1014): status `"PASS"` but detail states `"0 sources, 0 chunks indexed"` — empty is a valid state, not a failure, but it must never read as healthy-and-populated.
 
 **D10 — enforcement mode.** Read the enforcement mode this agent resolves to (module `enforcement`, read-only query of `adapter.denyChannel` plus ADR-0008 mode table) and report it as `detail` on a PASS row; never FAIL (there is no wrong mode, only a reported one).
 
-7. **D8 heal exception.** After all 10 rows are built, if D8's integrity_check sub-check failed: this is the one place `ctx_doctor` writes.
-   - If this process is the one holding the WAL checkpoint ownership (module `store`'s `owners.ts` live-PID check) → attempt `healLossless`: open `context.db` read-only, `VACUUM INTO` a new temp file, atomic rename over the original. On success, update D8's row to `status: "PASS"`, `detail: "healed (lossless)"`.
-   - Else, or if `healLossless` itself throws → rename `context.db`, `context.db-wal`, `context.db-shm` aside with a timestamp suffix, recreate an empty `context.db` via `openDb`. Update D8's row to `status: "FAIL"` still (so the user sees it happened), `detail: "healed by recreate — old data kept at context.db.<ts>.bak"`.
+7. **D8 transactional repair (D19).** Only MCP doctor may attempt this repair after an integrity failure; native CLI doctor is strictly read-only.
+   - Require the running server to be the sole registered live owner, then open the existing database with SQLite `mode=rw`. In one `BEGIN IMMEDIATE` transaction, run `REINDEX`, verify the single `ok` integrity result, and commit. Success reports `PASS`, `healed (lossless)`.
+   - A repair, integrity, lock-timeout or commit failure rolls back and reports `FAIL`. Unknown ownership, another owner, or orphan WAL/SHM also require offline recovery. No file replacement, sidecar removal, rename-aside or empty database is allowed. Keep the original family and compare a separate offline candidate before any separately authorized switch.
 8. Return the 11 rows (D1, D2, D3, D4, D5, D5b, D6, D7, D8, D9, D10) in that fixed order.
 
 ### Errors

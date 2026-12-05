@@ -5,7 +5,7 @@ import { describe, test, before, after } from "node:test";
 import { CONC } from "./_lib/concurrency.mjs";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, realpathSync, readdirSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, realpathSync, readdirSync, readFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
@@ -479,30 +479,55 @@ describe("ADR-0007 call shape on every host", () => {
     return { projectDir, db, client, call, text: (r) => r.content.map((c) => c.text).join("\n") };
   }
 
-  test("[D-ORPHAN-WAL-1] orphan WAL: a tool names the next step, ctx_doctor reports and moves the files aside, the second doctor PASSes", { timeout: 60000 }, async (t) => {
-    const o = await orphanProject("orphan-heal");
+  test("D19: orphan WAL stays in place across tools and repeated doctor calls; no empty database", { timeout: 60000 }, async (t) => {
+    const o = await orphanProject("orphan-preserved");
     t.after(() => o.client.kill());
+    const wal = readFileSync(o.db + "-wal");
+    const shm = readFileSync(o.db + "-shm");
     const search = await o.call("ctx_search", { queries: ["REAL_WAL_CANARY"], scope: "project" });
     assert.equal(search.isError, true);
     assert.equal(o.text(search), ERROR_TEXT.DB_GONE);
-    const d1 = await o.call("ctx_doctor", {});
-    assert.notEqual(d1.isError, true, o.text(d1));
-    const kept = readdirSync(o.projectDir).filter((n) => n.startsWith(C.ORPHAN_DIR_PREFIX));
-    assert.equal(kept.length, 1, readdirSync(o.projectDir).join(","));
-    assert.ok(o.text(d1).includes("D8"), o.text(d1));
-    assert.ok(o.text(d1).includes(join(o.projectDir, kept[0], "context.db-wal")), o.text(d1));
-    const d2 = await o.call("ctx_doctor", {});
-    assert.notEqual(d2.isError, true, o.text(d2));
-    assert.ok(o.text(d2).includes("| D8 context.db | PASS |"), o.text(d2));
+    for (let i = 0; i < 2; i++) {
+      const out = await o.call("ctx_doctor", {});
+      const text = o.text(out);
+      assert.notEqual(out.isError, true, text);
+      assert.ok(text.includes("D8 context.db | FAIL"), text);
+      assert.ok(text.includes(o.db + "-wal"), text);
+      assert.ok(text.includes("database-recovery.md"), text);
+      assert.deepEqual(readFileSync(o.db + "-wal"), wal);
+      assert.deepEqual(readFileSync(o.db + "-shm"), shm);
+      assert.equal(existsSync(o.db), false);
+      assert.equal(readdirSync(o.projectDir).some((n) => n.startsWith("orphan-")), false);
+    }
     const again = await o.call("ctx_search", { queries: ["anything"], scope: "project" });
-    assert.notEqual(again.isError, true, o.text(again));
+    assert.equal(again.isError, true, o.text(again));
+    assert.equal(o.text(again), ERROR_TEXT.DB_GONE);
     await o.client.close();
+  });
+
+  test("R008: first MCP open does not sweep unowned project directories or their orphan WAL", async (t) => {
+    const work = join(root, "first-open-unowned");
+    mkdirSync(work);
+    execFileSync("git", ["init", "-q", work]);
+    const unowned = join(root, ".context-mode", "projects", "orphan-first-open");
+    mkdirSync(unowned, { recursive: true });
+    writeFileSync(join(unowned, "keep.txt"), "unowned canary");
+    writeFileSync(join(unowned, "context.db-wal"), "unowned WAL");
+    const client = spawnBundle(join(bundleDir, "server.mjs"), { HOME: root, USERPROFILE: root }, ["--agent", "opencode"], { cwd: work });
+    t.after(() => client.kill());
+    await hello(client);
+    const out = await client.request("tools/call", { name: "ctx_index", arguments: { content: "first open", source: "first-open" } });
+    assert.notEqual(out.isError, true, JSON.stringify(out));
+    assert.equal(readFileSync(join(unowned, "keep.txt"), "utf8"), "unowned canary");
+    assert.equal(readFileSync(join(unowned, "context.db-wal"), "utf8"), "unowned WAL");
+    assert.equal(existsSync(join(unowned, "context.db")), false);
+    await client.close();
   });
 
   test("[D-ORPHAN-WAL-1] ctx_doctor keeps its report when the reply cannot be journaled, and says so in one line", { skip: process.platform === "win32" || process.getuid?.() === 0, timeout: 60000 }, async (t) => {
     const o = await orphanProject("orphan-locked");
     t.after(() => { chmodSync(o.projectDir, 0o755); o.client.kill(); });
-    chmodSync(o.projectDir, 0o555); // the heal cannot move the files, so the journal open still meets DB_GONE
+    chmodSync(o.projectDir, 0o555); // the report survives even when no file write is possible
     const d1 = await o.call("ctx_doctor", {});
     const text = o.text(d1);
     assert.notEqual(d1.isError, true, text);

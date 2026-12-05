@@ -599,6 +599,88 @@ describe("PRD-v2 sections 8 and 12: stats and purge (concurrent)", { concurrency
       } finally { rmSync(other, { recursive: true, force: true }); }
     }));
 
+    for (const json of [false, true]) {
+      test("R010: exact handles isolate duplicate labels across worktrees (" + (json ? "JSON" : "chunks") + ")", () => withRoot(async (root) => {
+        const { indexText } = await import("../src/core/index/text.ts");
+        const { insertUnits, sourceHandle } = await import("../src/core/store/fts.ts");
+        const a = ctxFor(root);
+        const b = { ...a, project: { ...a.project, worktree: join(root, "other-worktree") } };
+        const label = json ? "same.json" : "prompt";
+        const content = (tag) => json ? JSON.stringify(Array.from({ length: 24 }, (_, n) => ({ n, value: "needle " + tag }))) : "needle " + tag;
+        const db = await openDb(a.project);
+        let ids;
+        try {
+          ids = [a, b].map((c, i) => {
+            const chunks = json ? undefined : Array.from({ length: 12 }, (_, ord) => ({ ord, text: "needle ONLY_" + i + " line " + ord, bytes: 1000 }));
+            const { sourceId } = indexText(db, c.project, c.sessionId, label, content("ONLY_" + i), "text", chunks);
+            insertUnits(db, sourceId, c.sessionId, [{ ord: 0, body: "needle ONLY_" + i }]);
+            return sourceId;
+          });
+        } finally { closeDb(db); }
+        await addEvents(a, "s1", 1);
+        const before = await counts(a);
+        for (const tool of [ctxSearch, ctxPurge]) {
+          const out = await tool.handler(tool === ctxSearch ? { queries: ["needle"], source: label, scope: "project" } : { source: label }, a);
+          assert.equal(out.isError, true, out.text);
+          assert.match(out.text, /ambiguous label/);
+          for (const id of ids) assert.ok(out.text.includes(sourceHandle(id)), out.text);
+        }
+        assert.deepEqual(await counts(a), before, "ambiguous purge deletes nothing");
+        for (let i = 0; i < 2; i++) {
+          const source = sourceHandle(ids[i]);
+          for (const input of [
+            { queries: ["needle"], source, scope: "project" },
+            { queries: ["needle"], source, scope: "project", offset: 5 },
+            { queries: ["no_such_zqxword"], source, scope: "project" },
+            { queries: [], source, scope: "project", sort: "timeline" },
+            { queries: ["needle"], source, scope: "session" },
+          ]) {
+            const out = await ctxSearch.handler(input, a);
+            assert.equal(out.isError, false, out.text);
+            assert.ok(out.text.includes("ONLY_" + i), JSON.stringify(input) + " " + out.text);
+            assert.equal(out.text.includes("ONLY_" + (1 - i)), false, out.text);
+            if (input.sort === "timeline") assert.equal(out.text.includes(" #1 "), false, "an exact content handle cannot select an event kind with the same label");
+          }
+        }
+        const outside = await ctxSearch.handler({ queries: ["needle"], source: sourceHandle(ids[1]) }, a);
+        assert.match(outside.text, /across 0 source/);
+        assert.match(outside.text, /scope "project"/);
+        const removed = await ctxPurge.handler({ source: sourceHandle(ids[0]) }, a);
+        assert.equal(removed.isError, false, removed.text);
+        const verify = await openDb(a.project);
+        try {
+          assert.deepEqual(verify.raw.prepare("SELECT id FROM sources WHERE label = ?").all(label).map((r) => Number(r.id)), [ids[1]]);
+          for (const table of ["chunks", "line_units"]) {
+            assert.equal(verify.raw.prepare("SELECT COUNT(*) AS n FROM " + table + " WHERE source_id = ?").get(ids[0]).n, 0);
+            assert.ok(verify.raw.prepare("SELECT COUNT(*) AS n FROM " + table + " WHERE source_id = ?").get(ids[1]).n > 0);
+          }
+          assert.equal(verify.raw.prepare("SELECT COUNT(*) AS n FROM events").get().n, before.events);
+          assert.equal(verify.raw.prepare("SELECT COUNT(*) AS n FROM chunks_tri WHERE chunks_tri MATCH 'ONLY_0'").get().n, 0);
+        } finally { closeDb(verify); }
+        const kept = await ctxSearch.handler({ queries: ["needle"], source: sourceHandle(ids[1]), scope: "project" }, a);
+        assert.ok(kept.text.includes("ONLY_1"), kept.text);
+      }));
+    }
+
+    test("R010: ambiguous suffix aliases require a full label or exact handle", () => withRoot(async (root) => {
+      const { indexText } = await import("../src/core/index/text.ts");
+      const { sourceHandle } = await import("../src/core/store/fts.ts");
+      const ctx = ctxFor(root);
+      const db = await openDb(ctx.project);
+      let id;
+      try {
+        id = indexText(db, ctx.project, "s1", "command#first", "first canary", "text").sourceId;
+        indexText(db, ctx.project, "s1", "command#second", "second canary", "text");
+      } finally { closeDb(db); }
+      const ambiguous = await ctxSearch.handler({ queries: ["canary"], source: "command" }, ctx);
+      assert.equal(ambiguous.isError, true);
+      assert.match(ambiguous.text, /ambiguous source prefix/);
+      const exact = await ctxSearch.handler({ queries: ["canary"], source: sourceHandle(id) }, ctx);
+      assert.equal(exact.isError, false, exact.text);
+      assert.ok(exact.text.includes("first canary"));
+      assert.equal(exact.text.includes("second canary"), false);
+    }));
+
     test("[M4] purge/busy: a held write lock past the DB timeout is the exact busy line, no retry, nothing deleted", () => withRoot(async (root) => {
       const ctx = ctxFor(root);
       await addEvents(ctx, "s1", 2);

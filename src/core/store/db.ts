@@ -185,7 +185,7 @@ export async function openDb(project: ProjectContext, opts?: { readOnly?: boolea
     }
     return { raw, projectKey: project.projectKey, path, ...(opts?.readOnly === true ? { readOnly: true } : {}) };
   } catch (err) {
-    // Never rename here: only ctx_doctor renames aside (ADR-0002 decision 3, impl/02 A-S3).
+    // D19: neither open nor doctor replaces a corrupt database.
     if (isCorrupt(err)) throw new CtxError("DB_CORRUPT");
     throw err;
   }

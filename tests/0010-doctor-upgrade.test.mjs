@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -820,7 +820,7 @@ describe("ADR-0010 doctor D8, D9: database and index checks", { concurrency: CON
     const r = await checkDb(p);
     assert.equal(r.row.status, "FAIL");
     assert.equal(r.row.detail, "integrity_check failed");
-    assert.equal(r.row.fixCommand, "doctor will heal context.db on the next run");
+    assert.equal(r.row.fixCommand, C.D8_INTEGRITY_FIX);
     assert.equal(r.integrityFailed, true);
     assert.equal(r.schemaStale, false);
   });
@@ -1850,12 +1850,9 @@ describe("ADR-0010 doctor D5: hook round trip", { concurrency: CONC }, () => {
   });
 });
 
-describe("ADR-0010 D8 heal: lossless heal and rename-aside", { concurrency: CONC }, () => {
+describe("ADR-0010 D8 heal: transactional repair and preservation", { concurrency: 1 }, () => {
   // Unit tests for src/core/ops/db-heal.ts (impl/07 §5 step 7, ADR-0010 D8, impl/02 §7 owners.ts).
-  // healD8 runs only after D8's integrity_check failed. Sole live owner -> healLossless (read-only open,
-  // VACUUM INTO <db>.heal, REINDEX, verify, rename over). Else, or if that throws -> rename context.db,
-  // -wal, -shm aside as <file>.<ts>.bak and recreate an empty context.db via openDb.
-
+  // D19: no file replacement. Repair, integrity and commit must all succeed in one SQLite transaction.
 
   const ROWS = 400;
   const FAILED_ROW = Object.freeze({ id: "D8", label: "context.db", status: "FAIL", detail: C.D8_INTEGRITY_DETAIL, fixCommand: C.D8_INTEGRITY_FIX });
@@ -1875,6 +1872,12 @@ describe("ADR-0010 D8 heal: lossless heal and rename-aside", { concurrency: CONC
     db.raw.exec("CREATE TABLE heal_rows(n INTEGER, s TEXT); CREATE INDEX heal_rows_s ON heal_rows(s);");
     const ins = db.raw.prepare("INSERT INTO heal_rows VALUES (?, ?)");
     for (let i = 1; i <= ROWS; i += 1) ins.run(i, "row" + String(i).padStart(4, "0"));
+    const { indexText } = await import("../src/core/index/text.ts");
+    const { insertUnits } = await import("../src/core/store/fts.ts");
+    const { appendEvent } = await import("../src/core/journal/append.ts");
+    const { sourceId } = indexText(db, p, "s1", "preserved source", "PRESERVED_INDEX canary", "text");
+    insertUnits(db, sourceId, "s1", [{ ord: 0, body: "PRESERVED_UNIT canary" }]);
+    appendEvent(db, { session_id: "s1", worktree: p.worktree, agent: p.agent, kind: "prompt", tool: null, key: null, path: null, ok: null, exit_code: null, bytes: 1, body: "PRESERVED_EVENT", turn: 1, sandbox_bytes: 0, returned_bytes: 0 });
     closeDb(db);
     return { configDir, p };
   }
@@ -1885,17 +1888,6 @@ describe("ADR-0010 D8 heal: lossless heal and rename-aside", { concurrency: CONC
     const at = b.lastIndexOf(Buffer.from("row0399"));
     assert.ok(at > 0);
     b[at + 3] = 0x78;
-    writeFileSync(dbPath, b);
-  }
-
-  // Overwrite the index root page: VACUUM INTO then fails with "malformed".
-  function smashIndex(dbPath) {
-    const d = new DatabaseSync(dbPath, { readOnly: true });
-    const root = d.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'heal_rows_s'").get().rootpage;
-    const pageSize = d.prepare("PRAGMA page_size").get().page_size;
-    d.close();
-    const b = readFileSync(dbPath);
-    b.fill(0x41, (root - 1) * pageSize, root * pageSize);
     writeFileSync(dbPath, b);
   }
 
@@ -1919,6 +1911,8 @@ describe("ADR-0010 D8 heal: lossless heal and rename-aside", { concurrency: CONC
   test("sole live owner -> healed (lossless): PASS, integrity ok, zero data loss on non-corrupt rows", async (t) => {
     const { configDir, p } = await seed(t);
     writeOwnerPid(configDir, p.projectKey, "srv-me");
+    const before = logicalData(p.dbPath);
+    const rowsBefore = data(p.dbPath);
     breakIndex(p.dbPath);
     const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
     assert.equal(row.id, "D8");
@@ -1926,8 +1920,9 @@ describe("ADR-0010 D8 heal: lossless heal and rename-aside", { concurrency: CONC
     assert.equal(row.detail, C.D8_HEALED_LOSSLESS_DETAIL);
     assert.equal(row.fixCommand, undefined);
     assert.deepEqual(integrity(p.dbPath), [C.INTEGRITY_OK]);
-    assert.equal(count(p.dbPath), ROWS);
-    assert.equal(existsSync(p.dbPath + C.HEAL_TMP_SUFFIX), false);
+    assert.deepEqual(data(p.dbPath), rowsBefore);
+    assert.deepEqual(logicalData(p.dbPath), before, "all committed application rows and source IDs survive repair");
+    assert.equal(existsSync(p.dbPath + ".heal"), false);
     // The healed file opens through the store at the current schema, in WAL mode.
     const db = await openDb(p);
     assert.equal(db.raw.prepare("PRAGMA user_version").get().user_version, C.SCHEMA_VERSION);
@@ -1936,46 +1931,161 @@ describe("ADR-0010 D8 heal: lossless heal and rename-aside", { concurrency: CONC
     assert.equal(FAILED_ROW.status, "FAIL"); // input row not mutated
   });
 
-  test("not the live owner -> rename aside with <ts>.bak and recreate empty; old data kept", async (t) => {
-    const { configDir, p } = await seed(t);
-    breakIndex(p.dbPath);
-    writeFileSync(p.dbPath + C.DB_WAL_SUFFIX, "");
-    const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
-    assert.equal(row.status, "FAIL");
-    const prefix = "healed by recreate — old data kept at context.db.";
-    assert.ok(row.detail.startsWith(prefix));
-    const ts = row.detail.slice(prefix.length, -C.HEAL_BACKUP_SUFFIX.length);
-    assert.equal(row.detail, C.D8_HEALED_RECREATE_DETAIL(ts));
-    const bak = p.dbPath + C.HEAL_TS_SEP + ts + C.HEAL_BACKUP_SUFFIX;
-    assert.ok(existsSync(bak));
-    assert.equal(count(bak), ROWS);
-    assert.ok(existsSync(p.dbPath + C.DB_WAL_SUFFIX + C.HEAL_TS_SEP + ts + C.HEAL_BACKUP_SUFFIX));
-    assert.deepEqual(integrity(p.dbPath), [C.INTEGRITY_OK]);
-    const db = await openDb(p);
-    assert.equal(db.raw.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name = 'heal_rows'").get().n, 0);
-    closeDb(db);
-  });
+  function data(dbPath) {
+    const d = new DatabaseSync(dbPath, { readOnly: true });
+    try { return d.prepare("SELECT n, s FROM heal_rows NOT INDEXED ORDER BY n").all().map((r) => ({ ...r })); } finally { d.close(); }
+  }
 
-  test("another live owner besides this server -> recreate, never a lossless swap under it", async (t) => {
+  function logicalData(dbPath) {
+    const d = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return Object.fromEntries(["events", "sources", "chunks", "chunks_tri", "line_units", "meta", "sqlite_sequence"].map((table) => [table, d.prepare("SELECT rowid, * FROM " + table + " ORDER BY rowid").all()]));
+    } finally { d.close(); }
+  }
+
+  function family(dbPath) {
+    return Object.fromEntries(["", "-wal", "-shm"].filter((suffix) => existsSync(dbPath + suffix)).map((suffix) => [suffix, readFileSync(dbPath + suffix)]));
+  }
+
+  for (const otherOwner of [false, true]) {
+    test("D19: " + (otherOwner ? "another live owner" : "unknown ownership") + " preserves every database/WAL/SHM byte in place", async (t) => {
+      const { configDir, p } = await seed(t);
+      breakIndex(p.dbPath);
+      if (otherOwner) {
+        writeOwnerPid(configDir, p.projectKey, "srv-me");
+        writeOwnerPid(configDir, p.projectKey, "srv-other");
+      }
+      writeFileSync(p.dbPath + "-wal", "retained WAL");
+      writeFileSync(p.dbPath + "-shm", "retained SHM");
+      const before = family(p.dbPath);
+      const names = readdirSync(p.projectDir);
+      const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
+      assert.equal(row.status, "FAIL");
+      assert.match(row.detail, /retained/);
+      assert.equal(row.fixCommand, C.D8_INTEGRITY_FIX);
+      assert.deepEqual(family(p.dbPath), before);
+      assert.deepEqual(readdirSync(p.projectDir), names, "no rename-aside or empty replacement");
+    });
+  }
+
+  for (const step of ["repair", "integrity", "commit"]) {
+    test("D19: " + step + " failure rolls back repair and retains all committed rows", async (t) => {
+      const { configDir, p } = await seed(t);
+      writeOwnerPid(configDir, p.projectKey, "srv-me");
+      breakIndex(p.dbPath);
+      const writer = new DatabaseSync(p.dbPath);
+      writer.exec("PRAGMA wal_autocheckpoint = 0; INSERT INTO heal_rows VALUES (401, 'old WAL commit')");
+      try {
+        const before = data(p.dbPath);
+        const logical = logicalData(p.dbPath);
+        const exec = DatabaseSync.prototype.exec;
+        const prepare = DatabaseSync.prototype.prepare;
+        let repairing;
+        let rolledBack = false;
+        // Only the repair connection is intercepted; concurrent doctor checks stay real.
+        DatabaseSync.prototype.exec = function (sql) {
+          if (sql === "REINDEX") {
+            repairing = this;
+            exec.call(this, sql);
+            prepare.call(this, "INSERT INTO heal_rows VALUES (9999, 'uncommitted')").run();
+            if (step === "repair") throw new Error("injected repair failure");
+            return;
+          }
+          if (this === repairing && sql === "COMMIT" && step === "commit") throw new Error("injected commit failure");
+          if (this === repairing && sql === "ROLLBACK") rolledBack = true;
+          return exec.call(this, sql);
+        };
+        DatabaseSync.prototype.prepare = function (sql) {
+          if (this === repairing && sql === C.PRAGMA_INTEGRITY_CHECK && step === "integrity") return { all: () => [{ integrity_check: "injected integrity failure" }] };
+          return prepare.call(this, sql);
+        };
+        let row;
+        try { row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW }); }
+        finally { DatabaseSync.prototype.exec = exec; DatabaseSync.prototype.prepare = prepare; }
+        assert.equal(row.status, "FAIL", row.detail);
+        assert.match(row.detail, /transaction repair failed/);
+        assert.ok(rolledBack, "failed COMMIT and verification both roll back");
+        assert.deepEqual(data(p.dbPath), before, "every original row remains; transaction-only row is absent");
+        assert.deepEqual(logicalData(p.dbPath), logical, "events, source IDs, all FTS/unit rows, metadata and sequence counters survive");
+        assert.ok(existsSync(p.dbPath + "-wal"));
+        assert.ok(existsSync(p.dbPath + "-shm"));
+        assert.notDeepEqual(integrity(p.dbPath), [C.INTEGRITY_OK], "failed repair was not committed");
+        assert.ok(readdirSync(p.projectDir).every((name) => ["context.db", "context.db-wal", "context.db-shm", "owners"].includes(name)), "no .heal, renamed database or fallback");
+      } finally { writer.close(); }
+    });
+  }
+
+  test("D19: old WAL plus a concurrent new commit survive the same-file repair", async (t) => {
     const { configDir, p } = await seed(t);
     writeOwnerPid(configDir, p.projectKey, "srv-me");
-    writeOwnerPid(configDir, p.projectKey, "srv-other"); // same live pid: a second server
     breakIndex(p.dbPath);
+    const holder = new DatabaseSync(p.dbPath);
+    holder.exec("PRAGMA wal_autocheckpoint = 0");
+    holder.prepare("INSERT INTO heal_rows VALUES (?, ?)").run(401, "old WAL commit");
+    const before = data(p.dbPath);
+    const logical = logicalData(p.dbPath);
+    assert.ok(existsSync(p.dbPath + "-wal"));
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { DatabaseSync } from 'node:sqlite';
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec("BEGIN IMMEDIATE; INSERT INTO heal_rows VALUES (402, 'concurrent commit')");
+      process.stdout.write('locked');
+      setTimeout(() => { db.exec('COMMIT'); db.close(); }, 200);
+    `, p.dbPath], { stdio: ["ignore", "pipe", "pipe"] });
+    t.after(() => { child.kill(); holder.close(); });
+    const exited = new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", (code) => code === 0 ? resolve() : reject(new Error("writer exit " + code))); });
+    await new Promise((resolve, reject) => { child.stdout.once("data", resolve); child.once("error", reject); child.once("exit", (code) => { if (code !== 0) reject(new Error("writer failed " + code)); }); });
     const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
-    assert.equal(row.status, "FAIL");
-    assert.ok(readdirSync(p.projectDir).some((n) => n.endsWith(C.HEAL_BACKUP_SUFFIX)));
+    await exited;
+    assert.equal(row.status, "PASS", row.detail);
+    assert.deepEqual(data(p.dbPath), [...before, { n: 402, s: "concurrent commit" }].map((r) => ({ ...r })), "no older snapshot can replace the new commit");
+    assert.deepEqual(logicalData(p.dbPath), logical);
+    assert.deepEqual(integrity(p.dbPath), [C.INTEGRITY_OK]);
+    assert.ok(existsSync(p.dbPath + "-wal"), "another open handle's WAL was not removed");
+    assert.equal(holder.prepare("SELECT COUNT(*) AS n FROM heal_rows").get().n, 402, "existing handle sees the repaired database");
+    assert.equal(readdirSync(p.projectDir).some((n) => n.endsWith(".bak") || n.endsWith(".heal")), false);
   });
 
-  test("owner but healLossless throws (VACUUM INTO on a smashed page) -> recreate, no .heal temp left", async (t) => {
+  test("D19: a writer holding the SQLite lock prevents repair without losing its committed WAL", async (t) => {
     const { configDir, p } = await seed(t);
     writeOwnerPid(configDir, p.projectKey, "srv-me");
-    smashIndex(p.dbPath);
+    const writer = new DatabaseSync(p.dbPath);
+    writer.exec("PRAGMA wal_autocheckpoint = 0; INSERT INTO heal_rows VALUES (401, 'WAL canary'); BEGIN IMMEDIATE");
+    const before = data(p.dbPath);
+    try {
+      const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
+      assert.equal(row.status, "FAIL", row.detail);
+      assert.match(row.detail, /locked|busy/);
+      assert.deepEqual(data(p.dbPath), before);
+      assert.ok(existsSync(p.dbPath + "-wal"));
+      assert.ok(existsSync(p.dbPath + "-shm"));
+    } finally { writer.exec("ROLLBACK"); writer.close(); }
+  });
+
+  test("D19: an unrecoverable database remains byte-for-byte intact without a replacement", async (t) => {
+    const { configDir, p } = await seed(t);
+    writeOwnerPid(configDir, p.projectKey, "srv-me");
+    const corrupt = Buffer.alloc(4096, 0x41);
+    writeFileSync(p.dbPath, corrupt);
     const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
     assert.equal(row.status, "FAIL");
-    assert.ok(row.detail.startsWith("healed by recreate"));
-    assert.equal(existsSync(p.dbPath + C.HEAL_TMP_SUFFIX), false);
-    assert.deepEqual(integrity(p.dbPath), [C.INTEGRITY_OK]);
+    assert.match(row.detail, /transaction repair failed/);
+    assert.deepEqual(readFileSync(p.dbPath), corrupt);
+    assert.deepEqual(readdirSync(p.projectDir).sort(), ["context.db", "owners"]);
   });
+
+  test("D19: missing main file is not recreated even with a registered owner", async (t) => {
+    const { configDir, p } = await seed(t);
+    writeOwnerPid(configDir, p.projectKey, "srv-me");
+    rmSync(p.dbPath);
+    writeFileSync(p.dbPath + "-wal", "retained WAL");
+    const before = family(p.dbPath);
+    const row = await healD8({ project: p, configDir, serverId: "srv-me", row: FAILED_ROW });
+    assert.equal(row.status, "FAIL");
+    assert.deepEqual(family(p.dbPath), before);
+    assert.equal(existsSync(p.dbPath), false);
+  });
+
 });
 
 describe("ADR-0010 doctor report text", { concurrency: CONC }, () => {
@@ -2190,34 +2300,42 @@ describe("ADR-0010 ctx_doctor tool: all checks and order", { concurrency: CONC }
     writeFileSync(ctx.project.dbPath, "x".repeat(4096), "utf8");
     const corrupt = (await doctor(home)).rows.find((r) => r.id === "D8");
     assert.ok(!corrupt.detail.includes("stale schema"), corrupt.detail);
-    assert.match(corrupt.detail, /healed/);
+    assert.match(corrupt.detail, /retained/);
   });
 
-  test("[D-ORPHAN-WAL-1] ctx_doctor moves an orphan -wal/-shm whole into orphan-<UTC>/, starts a new context.db, the next run PASSes", async (t) => {
+  test("D19: repeated doctor retains orphan WAL/SHM in place; offline candidate recovery is separately verified", async (t) => {
     const home = tmp(t);
     const p = ctxFor(home).project;
     mkdirSync(p.projectDir, { recursive: true });
     const { main, wal, shm } = await seedOrphanWal(p);
-    const first = (await doctor(home)).rows.find((r) => r.id === "D8");
-    assert.equal(first.status, "FAIL", first.detail);
-    const kept = readdirSync(p.projectDir).filter((n) => n.startsWith(C.ORPHAN_DIR_PREFIX));
-    assert.equal(kept.length, 1, readdirSync(p.projectDir).join(","));
-    assert.ok(kept[0].endsWith("Z"), kept[0]);
-    const dir = path.join(p.projectDir, kept[0]);
-    assert.equal(sha256(readFileSync(path.join(dir, "context.db-wal"))), sha256(wal), "WAL bytes kept unchanged");
-    assert.equal(sha256(readFileSync(path.join(dir, "context.db-shm"))), sha256(shm), "SHM bytes kept unchanged");
-    for (const need of [path.join(dir, "context.db-wal"), path.join(dir, "context.db-shm"), String(wal.length) + " bytes", p.dbPath, "put the original context.db"]) {
-      assert.ok(first.detail.includes(need), need + " missing in: " + first.detail);
+    for (let i = 0; i < 2; i++) {
+      const row = (await doctor(home)).rows.find((r) => r.id === "D8");
+      assert.equal(row.status, "FAIL", row.detail);
+      assert.equal(row.fixCommand, C.D8_ORPHAN_FIX);
+      assert.deepEqual(readFileSync(p.dbPath + "-wal"), wal);
+      assert.deepEqual(readFileSync(p.dbPath + "-shm"), shm);
+      assert.equal(existsSync(p.dbPath), false, "doctor cannot create an empty fallback");
+      assert.ok(row.detail.includes(String(wal.length) + " bytes"));
+      assert.deepEqual(readdirSync(p.projectDir).sort(), ["context.db-shm", "context.db-wal"]);
     }
-    assert.equal(first.fixCommand, C.D8_ORPHAN_HEALED_FIX);
-    assert.equal(existsSync(p.dbPath), true, "a new context.db");
-    const second = (await doctor(home)).rows.find((r) => r.id === "D8");
-    assert.equal(second.status, "PASS", second.detail);
-    assert.equal(readdirSync(p.projectDir).filter((n) => n.startsWith(C.ORPHAN_DIR_PREFIX)).length, 1, "second run moves nothing");
-    // The restore line works: the original context.db next to the kept WAL reads the canary.
-    writeFileSync(path.join(dir, "context.db"), main);
-    const back = new DatabaseSync(path.join(dir, "context.db"));
-    try { assert.equal(back.prepare("SELECT v FROM canary").get().v, "REAL_WAL_CANARY value=614972"); } finally { back.close(); }
+    // Offline drill: only a separate candidate path is opened; the original family remains untouched.
+    const candidate = path.join(tmp(t), "context.db");
+    writeFileSync(candidate, main);
+    writeFileSync(candidate + "-wal", wal);
+    writeFileSync(candidate + "-shm", shm);
+    const recovered = new DatabaseSync(candidate);
+    try {
+      assert.deepEqual(recovered.prepare("PRAGMA integrity_check").all().map((r) => r.integrity_check), ["ok"]);
+      assert.equal(recovered.prepare("SELECT v FROM canary").get().v, "REAL_WAL_CANARY value=614972");
+      recovered.exec("DELETE FROM canary");
+      assert.throws(() => assert.deepEqual(recovered.prepare("SELECT v FROM canary").all(), [{ v: "REAL_WAL_CANARY value=614972" }]), "an incomplete candidate fails logical-data acceptance");
+    } finally { recovered.close(); }
+    writeFileSync(candidate, "broken candidate");
+    const broken = new DatabaseSync(candidate);
+    try { assert.throws(() => broken.prepare("PRAGMA integrity_check").all()); } finally { broken.close(); }
+    assert.deepEqual(readFileSync(p.dbPath + "-wal"), wal, "failed/incomplete candidates never replace the retained WAL");
+    assert.deepEqual(readFileSync(p.dbPath + "-shm"), shm);
+    assert.equal(existsSync(p.dbPath), false);
   });
 
   // Finding 3 part 2 (D-D5-PAST-1): an old line in hook-errors.log is history, not a current failure. The log stays whole.

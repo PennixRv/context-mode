@@ -4,24 +4,24 @@
 // BEGIN IMMEDIATE (#880 race class). Never on a timer: the caller runs both once (D-M1-11).
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 import {
   DB_FILE_NAME,
-  DB_SHM_SUFFIX,
   DB_TIMEOUT_MS,
-  DB_WAL_SUFFIX,
   MS_PER_DAY,
   PROJECT_DEAD_IDLE_DAYS,
+  PROJECT_KEY_HEX_LEN,
   PROJECTS_DIR_NAME,
   RETENTION_IDLE_DAYS,
   RETENTION_SIZE_CAP_BYTES,
+  SCHEMA_VERSION,
 } from "../contracts/constants.ts";
 import { CtxError } from "../contracts/errors.ts";
 import type { DbHandle } from "../contracts/types.ts";
 import { closeDb, withWrite } from "./db.ts";
 import { deleteChunkRows } from "./fts.ts";
 import { listLiveOwners } from "./owners.ts";
-import { applyMigrations } from "./schema.ts";
 
 // §8.1 step 3: a source and its chunks go together.
 function deleteSource(raw: DatabaseSync, id: number): void {
@@ -70,17 +70,20 @@ function userVersion(raw: DatabaseSync): number {
   return (raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 }
 
-// §8.2 step 2: openDb-equivalent access, synchronous (D-M1-T7-1). Same checks as impl/02 §6.1
-// steps 4-7; the caller already passed openDb's Node gate for its own project.
-function openForSweep(dbPath: string, projectKey: string): DbHandle {
-  if (!existsSync(dbPath) && (existsSync(dbPath + DB_WAL_SUFFIX) || existsSync(dbPath + DB_SHM_SUFFIX))) {
-    throw new CtxError("DB_GONE");
-  }
+// Retention opens only an existing, recognized schema; it never migrates or creates a database.
+// The caller already passed openDb's Node gate for its own project.
+function openForSweep(dbPath: string, projectKey: string): DbHandle | null {
+  // R008: a directory or orphan WAL is not a project DB; never create one to decide what to delete.
+  if (!existsSync(dbPath)) return null;
   const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite") | undefined;
   if (sqlite === undefined) throw new CtxError("NO_SQLITE");
-  const raw = new sqlite.DatabaseSync(dbPath, { timeout: DB_TIMEOUT_MS });
+  const raw = new sqlite.DatabaseSync(pathToFileURL(dbPath).href + "?mode=rw", { timeout: DB_TIMEOUT_MS });
   try {
-    applyMigrations(raw, userVersion(raw));
+    // A sweep cannot establish ownership by migrating an unknown database.
+    if (userVersion(raw) !== SCHEMA_VERSION) {
+      raw.close();
+      return null;
+    }
   } catch (err) {
     raw.close();
     throw err;
@@ -104,6 +107,7 @@ function lastAccess(raw: DatabaseSync): number {
 function sweepOne(configDir: string, projectKey: string, cutoff: number): boolean {
   const dir = join(configDir, PROJECTS_DIR_NAME, projectKey);
   const db = openForSweep(join(dir, DB_FILE_NAME), projectKey);
+  if (db === null) return false;
   let dead: boolean;
   try {
     dead = withWrite(db, (h) => listLiveOwners(configDir, projectKey).length === 0 && lastAccess(h.raw) < cutoff);
@@ -126,7 +130,7 @@ export function sweepDeadProjects(configDir: string): string[] {
   const cutoff = Date.now() - PROJECT_DEAD_IDLE_DAYS * MS_PER_DAY;
   const deleted: string[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || entry.name.length !== PROJECT_KEY_HEX_LEN || [...entry.name].some((ch) => !"0123456789abcdef".includes(ch))) continue;
     try {
       if (sweepOne(configDir, entry.name, cutoff)) deleted.push(entry.name);
     } catch (err) {

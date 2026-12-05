@@ -1052,6 +1052,36 @@ describe("ADR-0002: retention cleanup and dead-project sweep", { concurrency: CO
     }
   });
 
+  test("R008: sweep preserves unowned directories, orphan WAL/SHM and foreign databases without creating or migrating them", async () => {
+    const root = mkdtempSync(join(tmpdir(), "cm-unowned-"));
+    try {
+      const projects = join(root, "projects");
+      for (const name of ["orphan-20261103T120102Z", "unrelated", "f".repeat(16), "a".repeat(16)]) {
+        const dir = join(projects, name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "keep.txt"), "must survive");
+      }
+      const orphan = join(projects, "a".repeat(16));
+      writeFileSync(join(orphan, "context.db-wal"), "unowned WAL");
+      writeFileSync(join(orphan, "context.db-shm"), "unowned SHM");
+      const foreign = join(projects, "f".repeat(16), "context.db");
+      const db = new DatabaseSync(foreign);
+      db.exec("CREATE TABLE personal_data(value); INSERT INTO personal_data VALUES ('preserved')");
+      db.close();
+      const before = readFileSync(foreign);
+      const backup = fakeProjectUnderConfig(root, "z".repeat(16));
+      closeDb(await openDb(backup));
+      const backupBytes = readFileSync(backup.dbPath);
+      assert.deepEqual(sweepDeadProjects(root), []);
+      assert.deepEqual(readFileSync(backup.dbPath), backupBytes, "a valid SQLite backup outside project-key naming is not owned by retention");
+      for (const name of ["orphan-20261103T120102Z", "unrelated", "f".repeat(16), "a".repeat(16)]) assert.equal(readFileSync(join(projects, name, "keep.txt"), "utf8"), "must survive");
+      for (const name of ["orphan-20261103T120102Z", "unrelated", "a".repeat(16)]) assert.equal(existsSync(join(projects, name, "context.db")), false);
+      assert.equal(readFileSync(join(orphan, "context.db-wal"), "utf8"), "unowned WAL");
+      assert.equal(readFileSync(join(orphan, "context.db-shm"), "utf8"), "unowned SHM");
+      assert.deepEqual(readFileSync(foreign), before, "foreign schema was not migrated");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("sweepDeadProjects does not delete a dead-PID project whose last access is inside the PROJECT_DEAD_IDLE_DAYS window", async () => {
     const root = mkdtempSync(join(tmpdir(), "cm-sweep-"));
     const configDir = join(root, "cm-config");

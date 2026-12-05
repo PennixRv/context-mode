@@ -21,7 +21,7 @@ import type { DbCheck } from "../ops/doctor-db.ts";
 import { bundleVersion, checkMcp, checkMode, checkNode, checkProject, checkRuntimes, checkShell, checkVersion } from "../ops/doctor-env.ts";
 import { checkHookRoundTrip } from "../ops/doctor-hook.ts";
 import { lastHookError } from "../hooks/fallback.ts";
-import { healD8, healOrphan } from "../ops/db-heal.ts";
+import { healD8 } from "../ops/db-heal.ts";
 import { buildReport, buildReportHead } from "../ops/report.ts";
 import { unsupportedHostOf } from "../ops/unsupported-host.ts";
 import type { UnsupportedHost } from "../contracts/constants.ts";
@@ -145,14 +145,10 @@ export async function runDoctorChecks(ctx: ToolContext, adapter: AdapterRow, hos
   const rows: DoctorRow[] = [];
   for (const id of DOCTOR_CHECK_ORDER) rows.push(await guard(id, checks[id]));
   const at = DOCTOR_CHECK_ORDER.indexOf("D8");
-  // D-ORPHAN-WAL-1: a missing context.db with its WAL left: move the WAL files aside, start a new index.
-  if (orphan.length > 0) {
-    const files = orphan;
-    rows[at] = await guard("D8", () => healOrphan(project, files, rows[at] as DoctorRow));
-    return rows;
-  }
+  // D19: unknown WAL ownership cannot be repaired or moved automatically.
+  if (orphan.length > 0) return rows;
   if (!integrityFailed) return rows;
-  // Step 7: the sole write. healD8 returns the updated D8 row (PASS lossless, or FAIL recreate).
+  // Step 7: the sole repair write; failure preserves the database and requests offline recovery.
   rows[at] = await guard("D8", () => {
     const configDir = resolveConfigDir(env);
     return healD8({ project, configDir, serverId: ownServerId(configDir, project.projectKey), row: rows[at] as DoctorRow });

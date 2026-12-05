@@ -323,11 +323,11 @@ Exactly one of `session`, `source`, `project` must be set (PRD §8: `{session | 
 
 1. Count the set fields among `session`, `source`, `project`. Zero set → `{isError: true, text: "ctx_purge: pick one scope — session, source, or project."}`. More than one set → `{isError: true, text: "ctx_purge: pick only one scope — session, source, or project."}`.
 2. Open `db = openDb(project)` for write, inside `withWrite()` (00-architecture.md: every write starts `BEGIN IMMEDIATE`, PRD §4).
-3. **Scope `session`**: `DELETE FROM events WHERE session_id = :session`. If zero rows matched, this is not an error — return the zero-count result (a session with nothing journaled yet is a valid purge target).
-4. **Scope `source`**: `DELETE FROM sources WHERE key = :source` plus `DELETE FROM chunks WHERE source_id = (the deleted source's id)` — the FTS5 chunk rows for that source only (not a project-wide reindex).
+3. **Scope `session`**: `DELETE FROM events WHERE session_id = :session`. Indexed sources, chunks and line units are retained (D13). If zero events matched, return the zero-count result.
+4. **Scope `source`**: resolve the source argument once to one exact source ID. A unique stored label remains compatible; ambiguous labels are rejected. Delete that ID's chunks, trigram rows, line units and source row inside the same write transaction. Never convert the chosen ID back into a label-wide delete.
 5. **Scope `project`**: delete every row in `events`, `sources`, `chunks` for this `context.db`, i.e. this project only (ADR-0017 R5: "ctx_purge scopes" stays a v1→v2 kept feature, scoped to one project's own DB — `ctx_purge` never touches another project's `context.db`, since each project has its own file, PRD §4).
 6. Commit the transaction (handled by `withWrite()`'s own commit/rollback).
-7. Build the one-line summary: `"ctx_purge: deleted <N> rows (scope: <session|source|project>). This cannot be undone."` where `<N>` is the total rows deleted across the tables touched in that scope.
+7. Build the one-line summary: `"ctx_purge: deleted <N> rows (scope: <session|source|project>). This cannot be undone."` where `<N>` is the total rows deleted across the tables touched in that scope. Session replies append `Indexed content is retained; only the session's event log was deleted.`
 8. Return `{text: summary}`.
 
 ### Errors (exact text)

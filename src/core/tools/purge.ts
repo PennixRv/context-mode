@@ -1,5 +1,5 @@
 // impl/06 §6, ADR-0017 R5, PRD §4/§8; DEVIATIONS D-M4-arch-3 (handler shape (input, ctx)), D-M4-S4-1
-// (source scope matches `sources.label`). ctx_purge: exactly one scope of session/source/project,
+// (source scope resolves to one source id). ctx_purge: exactly one scope of session/source/project,
 // deleted inside one withWrite (BEGIN IMMEDIATE) on this project's own context.db only.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod/v4";
@@ -13,6 +13,7 @@ import {
   SQLITE_PRIMARY_CODE_MASK,
 } from "../contracts/constants.ts";
 import type { CtxPurgeInput, DbHandle, ToolContext, ToolReply } from "../contracts/types.ts";
+import { CtxError } from "../contracts/errors.ts";
 import { closeDb, openDb, withWrite } from "../store/db.ts";
 import { deleteChunkRows, pickSource } from "../store/fts.ts";
 import { unknownField } from "./search.ts";
@@ -41,7 +42,7 @@ function scopesOf(input: CtxPurgeInput): PurgeScope[] {
   return PURGE_SCOPES.filter((s) => set[s]);
 }
 
-function changes(raw: DatabaseSync, sql: string, ...args: string[]): number {
+function changes(raw: DatabaseSync, sql: string, ...args: Array<string | number>): number {
   return Number(raw.prepare(sql).run(...args).changes);
 }
 
@@ -52,8 +53,9 @@ function purgeScope(db: DbHandle, scope: PurgeScope, input: CtxPurgeInput): numb
   if (scope === "source") {
     // D-PATH-LABEL-1: a path label is named by either slash form. D-LABEL-HANDLE-1/2: a stored label wins, then
     // a source's handle (so a long label is purged by its short handle); no "#" suffix match for a delete.
-    const label = pickSource(db, input.source as string, false).label;
-    return deleteChunkRows(raw, { label }) + changes(raw, "DELETE FROM sources WHERE label = ?", label);
+    const { id } = pickSource(db, input.source as string, false);
+    if (id === null) return 0;
+    return deleteChunkRows(raw, { sourceId: id }) + changes(raw, "DELETE FROM sources WHERE id = ?", id);
   }
   const chunks = deleteChunkRows(raw, "all");
   return changes(raw, "DELETE FROM events") + chunks + changes(raw, "DELETE FROM sources");
@@ -81,6 +83,7 @@ async function handler(input: CtxPurgeInput, ctx: ToolContext): Promise<ToolRepl
     }
   } catch (err) {
     if (isBusy(err)) return reply(PURGE_BUSY_LINE, true);
+    if (err instanceof CtxError) return reply(err.toLine(), true);
     throw err;
   }
 }

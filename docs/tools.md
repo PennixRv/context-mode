@@ -11,9 +11,13 @@ Each tool rejects an unknown input field with `UNKNOWN_FIELD`.
 | `ctx_search` | `queries[]`, `scope?` (`session`, `worktree`, `project`; default `worktree`), `source?`, `offset?`, `sort?` (`relevance`, `timeline`), `after?` | Searches the index; returns the matching parts only, `SEARCH_REPLY_HITS` (5) per reply; a `More:` line pages on with `offset` | `src/core/tools/search.ts` |
 | `ctx_resume` | `session?`, `seq?` | Returns the state block (at most `RESUME_CAP`, 2,048 B), or one full row by `seq` | `src/core/tools/resume.ts` |
 | `ctx_stats` | none | Shows how much output stayed out of context, per session, project and all time | `src/core/tools/stats.ts` |
-| `ctx_doctor` | none | Checks the install (D1–D11, D11 is the shell); each FAIL row names its fix. This MCP tool can heal database files, write a report, and index a report over `REPORT_CAP` (4,096 B) as `ctx_doctor:report`, with a `ctx_search` pointer; it is not read-only. The native `context-mode doctor --agents <agent>` CLI is the strictly read-only diagnostic route. Repairs and updates require their owner and applicable authorization. | `src/core/tools/doctor.ts` |
+| `ctx_doctor` | none | Checks the install (D1–D11, D11 is the shell); each FAIL row names its fix. This MCP tool can repair indexes inside a verified SQLite transaction, write a report, and index a report over `REPORT_CAP` (4,096 B) as `ctx_doctor:report`, with a `ctx_search` pointer; it is not read-only. The native `context-mode doctor --agents <agent>` CLI is the strictly read-only diagnostic route. Repairs and updates require their owner and applicable authorization. | `src/core/tools/doctor.ts` |
 | `ctx_upgrade` | `mode?` (`upgrade`, `uninstall`), `confirmDelete?` | Returns the Pennix Lifecycle owner route without changing files; installation, updates and removal use that owner | `src/core/tools/upgrade.ts` |
-| `ctx_purge` | `session?`, `source?`, `project?` | Deletes indexed data by session, source or project | `src/core/tools/purge.ts` |
+| `ctx_purge` | `session?`, `source?`, `project?` | Session deletes only events (keeps indexed content); source deletes one resolved source ID; project deletes all events and indexed sources | `src/core/tools/purge.ts` |
+
+An explicit indexed source is resolved once to its ID for matching, fallback, JSON rows, timeline and deletion. A unique label (including either path slash form) remains accepted; ambiguous labels require a short source handle. Source-scoped queries still obey their requested session/worktree/project scope. Session purge is event-log cleanup, not a request to forget indexed content.
+
+MCP doctor never renames or replaces a database or its WAL/SHM. If transactional repair cannot pass integrity verification and commit, or ownership is unknown, it reports failure with [offline recovery instructions](database-recovery.md). Native CLI doctor remains strictly read-only.
 
 ## ctx_execute
 

@@ -110,7 +110,7 @@ describe("ADR-0018: contracts (concurrent)", { concurrency: CONC }, () => {
     const EXPECTED = {
       NODE_TOO_OLD: "Context Mode needs Node 24.15.0 or newer; you have 22.1.0. Fix: nvm install 24, or install it from https://nodejs.org.", // #1328
       NO_SQLITE: "node:sqlite failed to load. Fix: run ctx_doctor.",
-      DB_GONE: "context.db is gone and its WAL file is still in place. Fix: run ctx_doctor once; it keeps the WAL file in a dated folder and starts a new index.",
+      DB_GONE: "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/database-recovery.md; do not start a new index over them.",
       NO_PROJECT: "Project source spawn-cwd is missing. Fix: run ctx_doctor.",
       UNKNOWN_FIELD: 'Unknown field "query". Fix: use "queries".',
       TIMEOUT: "Timed out after 600000 ms. Fix: pass background: true.",
@@ -358,7 +358,7 @@ describe("ADR-0018: contracts (concurrent)", { concurrency: CONC }, () => {
       assert.equal(C.PURGE_NO_SCOPE_LINE, "ctx_purge: pick one scope — session, source, or project.");
       assert.equal(C.PURGE_MANY_SCOPES_LINE, "ctx_purge: pick only one scope — session, source, or project.");
       assert.equal(C.PURGE_BUSY_LINE, "ctx_purge: database busy — try again.");
-      assert.equal(C.PURGE_SUMMARY(7, "session"), "ctx_purge: deleted 7 rows (scope: session). This cannot be undone.");
+      assert.equal(C.PURGE_SUMMARY(7, "session"), "ctx_purge: deleted 7 rows (scope: session). This cannot be undone. Indexed content is retained; only the session's event log was deleted.");
       assert.equal(C.SQLITE_BUSY_CODE, 5); // primary code, read through SQLITE_PRIMARY_CODE_MASK like SQLITE_CORRUPT_CODE
     });
 
@@ -512,7 +512,8 @@ describe("ADR-0018: contracts (concurrent)", { concurrency: CONC }, () => {
       assert.equal(C.D10_DETAIL("deny-reason"), "enforcement mode: deny-reason");
       assert.equal(C.PRAGMA_INTEGRITY_CHECK, "PRAGMA integrity_check");
       assert.deepEqual(C.DB_SIBLING_SUFFIXES, ["", "-wal", "-shm"]);
-      assert.equal(C.D8_HEALED_RECREATE_DETAIL("1"), `healed by recreate — old data kept at context.db.1${C.HEAL_BACKUP_SUFFIX}`);
+      assert.match(C.D8_INTEGRITY_FIX, /stop all writers/);
+      assert.match(C.D8_ORPHAN_FIX, /database-recovery.md/);
       assert.equal(C.SUMS_LINE_END, "\n");
       assert.equal(C.HASH_ENCODING, "hex");
       assert.equal(C.OWNER_STOP_EXT, ".stop");

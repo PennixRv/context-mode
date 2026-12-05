@@ -426,6 +426,7 @@ WITH p AS (
   WHERE c.source_id IN (
     SELECT id FROM sources
     WHERE label = :source
+      AND (:source_id IS NULL OR id = :source_id)
       AND (:scope <> 'session' OR session_id = :session_id)
       AND (:scope <> 'worktree' OR worktree = :worktree))
   ORDER BY (s.session_id = :session_id) DESC, (s.worktree = :worktree) DESC, c.source_id DESC, c.ord ASC
@@ -443,9 +444,11 @@ export function ftsListSource(
   sessionId: string,
   limit: number,
   offset: number,
+  sourceId?: number,
 ): Hit[] {
   const rows = db.raw.prepare(LIST).all({
     source,
+    source_id: sourceId ?? null,
     scope,
     session_id: sessionId,
     worktree: ctx.worktree,
@@ -483,6 +486,7 @@ const TL_EVENTS = `
 WITH e AS (
   SELECT seq, kind, key, path, body, created_at FROM events
   WHERE created_at > :after${TL_SCOPE}
+    AND :source_id IS NULL
     AND (:source IS NULL OR kind = :source)
 )
 SELECT seq, kind, key, path, body, created_at FROM e
@@ -493,6 +497,7 @@ const TL_SOURCES = `
 WITH s AS (
   SELECT id, label, created_ts FROM sources
   WHERE created_ts > :after${TL_SCOPE}
+    AND (:source_id IS NULL OR id = :source_id)
     AND (:source IS NULL OR label = :source)
     AND label <> :reserved
 )
@@ -508,8 +513,9 @@ SELECT source_id, body FROM chunks WHERE ord = 0 AND source_id IN (SELECT value 
 // (D-M4-arch-5), so source:"decision" and the unfiltered timeline show it once.
 // Rows remain past the page when either DB source has a row newer than the page's last timestamp.
 const TL_MORE = `
-SELECT EXISTS(SELECT 1 FROM events WHERE created_at > :after${TL_SCOPE} AND (:source IS NULL OR kind = :source))
+SELECT EXISTS(SELECT 1 FROM events WHERE created_at > :after${TL_SCOPE} AND :source_id IS NULL AND (:source IS NULL OR kind = :source))
     OR EXISTS(SELECT 1 FROM sources WHERE created_ts > :after${TL_SCOPE} AND (:source IS NULL OR label = :source)
+                 AND (:source_id IS NULL OR id = :source_id)
                  AND label <> :reserved) AS more`;
 
 interface EventTlRow { seq: number; kind: string; key: string | null; path: string | null; body: string | null; created_at: number; }
@@ -543,12 +549,14 @@ export function ftsQueryTimeline(
   after: number | null,
   source: string | undefined,
   memory: TimelineRow[],
+  sourceId?: number,
 ): { rows: TimelineRow[]; more: boolean } {
   const filter = {
     scope,
     session_id: sessionId,
     worktree: ctx.worktree,
     source: source ?? null,
+    source_id: sourceId ?? null,
   };
   const from = after ?? -1;
   const reserved = DECISION_SOURCE;
@@ -668,7 +676,7 @@ function labelStored(db: DbHandle, label: string): boolean {
 /**
  * D-PATH-LABEL-1: the stored label a `source` argument names by its spelling: the argument itself when a row has
  * it, else its forward-slash form (a backslash path from a Windows agent), else the argument as given.
- * ctx_purge uses this alone; ctx_search adds the id and "#" suffix forms in resolveSourceLabel.
+ * pickSource then resolves one ID and rejects ambiguous labels.
  */
 export function storedLabel(db: DbHandle, source: string): string {
   if (labelStored(db, source)) return source;
@@ -676,7 +684,7 @@ export function storedLabel(db: DbHandle, source: string): string {
   return canon !== source && labelStored(db, canon) ? canon : source;
 }
 
-/** D-LABEL-HANDLE-1: what a `source` argument named: the label, the newest row id with it, and the other source
+/** D-LABEL-HANDLE-1: what a `source` argument named: the label, its unique row id, and the other source
  * whose handle has the same spelling (the value is a label here and a handle there), if any. */
 export interface SourcePick {
   label: string;
@@ -685,9 +693,10 @@ export interface SourcePick {
   other: { id: number; label: string } | null;
 }
 
-function newestId(db: DbHandle, label: string): number | null {
-  const row = stmt(db.raw, "SELECT id FROM sources WHERE label = ? ORDER BY id DESC LIMIT 1").get(label) as { id: number } | undefined;
-  return row === undefined ? null : Number(row.id);
+function namedId(db: DbHandle, label: string): number | null {
+  const rows = stmt(db.raw, "SELECT id FROM sources WHERE label = ? ORDER BY id DESC LIMIT 2").all(label) as Array<{ id: number }>;
+  if (rows.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous label " + JSON.stringify(label) + "; use an exact source handle such as " + rows.map((r) => sourceHandle(Number(r.id))).join(" or ") });
+  return rows.length === 0 ? null : Number(rows[0].id);
 }
 
 function labelOfId(db: DbHandle, id: number): string | null {
@@ -697,12 +706,12 @@ function labelOfId(db: DbHandle, id: number): string | null {
 
 // D-LABEL-HANDLE-1 (replaces the order of D-CR3-HANDLE-1): the source a `source` argument names, in this order:
 // a stored label (either slash form, D-PATH-LABEL-1) - what the user typed wins -, then the short id of a stored
-// row, then (with `suffix`) a label without its "#<call id>" suffix (the newest such source). No match -> the
-// argument as given, id null. ctx_purge passes suffix false: a delete names one label exactly.
+// row, then (with `suffix`) a label without its "#<call id>" suffix. Ambiguous labels require an exact handle.
+// No match -> the argument as given, id null. ctx_purge passes suffix false: no prefix match for a delete.
 export function pickSource(db: DbHandle, source: string, suffix = true): SourcePick {
   const named = storedLabel(db, source);
   const id = parseSourceHandle(source);
-  const own = newestId(db, named);
+  const own = namedId(db, named);
   if (own !== null) {
     const otherLabel = id === null || id === own ? null : labelOfId(db, id);
     return { label: named, id: own, via: "label", other: otherLabel === null || otherLabel === named ? null : { id: id as number, label: otherLabel } };
@@ -714,9 +723,9 @@ export function pickSource(db: DbHandle, source: string, suffix = true): SourceP
   if (suffix) {
     const prefix = named + LABEL_SUFFIX_SEP;
     const rows = stmt(db.raw, "SELECT id, label FROM sources WHERE substr(label, 1, ?) = ? ORDER BY id DESC").all(prefix.length, prefix) as Array<{ id: number; label: string }>;
-    for (const r of rows) {
-      if (r.label.lastIndexOf(LABEL_SUFFIX_SEP) === named.length) return { label: r.label, id: Number(r.id), via: "suffix", other: null };
-    }
+    const matches = rows.filter((r) => r.label.lastIndexOf(LABEL_SUFFIX_SEP) === named.length);
+    if (matches.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous source prefix " + JSON.stringify(source) + "; use an exact source handle" });
+    if (matches.length === 1) return { label: matches[0].label, id: Number(matches[0].id), via: "suffix", other: null };
   }
   return { label: source, id: null, via: "none", other: null };
 }

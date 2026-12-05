@@ -325,6 +325,27 @@ describe("ADR-0019 cli", () => {
     });
 
 
+    test("D19: native CLI doctor with a read-only fixture host leaves every data and owner file untouched", (t) => {
+      const s = sandbox(t);
+      codexHome(s);
+      fakeBin(s, "codex", `printf '%s\\n' '{"installed":[]}'`);
+      const projects = path.join(s.home, ".context-mode", "projects");
+      const corrupt = path.join(projects, "a".repeat(16));
+      const orphan = path.join(projects, "b".repeat(16));
+      mkdirSync(path.join(corrupt, "owners"), { recursive: true });
+      mkdirSync(orphan, { recursive: true });
+      writeFileSync(path.join(corrupt, "context.db"), "corrupt database retained");
+      writeFileSync(path.join(corrupt, "owners", "fixture.pid"), String(process.pid));
+      for (const dir of [corrupt, orphan]) {
+        writeFileSync(path.join(dir, "context.db-wal"), "WAL retained");
+        writeFileSync(path.join(dir, "context.db-shm"), "SHM retained");
+      }
+      const before = snapshot(s.home);
+      const result = run(s, ["doctor", "--agents", "codex"]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.deepEqual(snapshot(s.home), before, "CLI doctor neither repairs nor moves a database family");
+    });
+
     // ---------- doctor ----------
 
 

@@ -82,7 +82,7 @@ function orphanFiles(dbPath: string): OrphanFile[] {
 
 export async function checkDb(project: ProjectContext): Promise<DbCheck> {
   const clean = { schemaStale: false, integrityFailed: false, orphan: [] as OrphanFile[] };
-  // D-ORPHAN-WAL-1: openDb answers DB_GONE in this state, so D8 names it; the doctor run then moves the files aside.
+  // D19: name the missing main file and retain its WAL/SHM in place for offline recovery.
   const orphan = orphanFiles(project.dbPath);
   if (orphan.length > 0) return { row: fail(D8_ORPHAN_DETAIL(orphan), D8_ORPHAN_FIX), schemaStale: false, integrityFailed: false, orphan };
   // No context.db yet: nothing stale, nothing corrupt; doctor never creates it (D-M5-D4-2).

@@ -503,7 +503,8 @@ export const PURGE_NO_SCOPE_LINE = "ctx_purge: pick one scope — session, sourc
 export const PURGE_MANY_SCOPES_LINE = "ctx_purge: pick only one scope — session, source, or project.";
 export const PURGE_BUSY_LINE = "ctx_purge: database busy — try again."; // no retry loop on top of DB_TIMEOUT_MS
 export function PURGE_SUMMARY(rows: number, scope: (typeof PURGE_SCOPES)[number]): string {
-  return `ctx_purge: deleted ${rows} rows (scope: ${scope}). This cannot be undone.`;
+  return `ctx_purge: deleted ${rows} rows (scope: ${scope}). This cannot be undone.` +
+    (scope === "session" ? " Indexed content is retained; only the session's event log was deleted." : "");
 }
 
 // decision rows and the reserved search label (ADR-0009 §8.2, DECISIONS-r6 D3, DEVIATIONS D-M4-arch-5)
@@ -600,23 +601,14 @@ export function D7_DETAIL(got: string): string { return `resolved project source
 export const D7_FIX = "restart the agent in the correct directory";
 export function D8_STALE_SCHEMA_DETAIL(got: number, want: number): string { return `stale schema (v${got}, expected v${want})`; }
 export const D8_INTEGRITY_DETAIL = "integrity_check failed";
-export const D8_INTEGRITY_FIX = "doctor will heal context.db on the next run";
+export const D8_INTEGRITY_FIX = "stop all writers, back up context.db, -wal and -shm together, and follow docs/database-recovery.md; do not replace the live database";
 export const D8_HEALED_LOSSLESS_DETAIL = "healed (lossless)";
-export function D8_HEALED_RECREATE_DETAIL(ts: string): string { return `healed by recreate — old data kept at context.db.${ts}.bak`; }
 export const INTEGRITY_OK = "ok"; // PRAGMA integrity_check single-row pass value
-export const HEAL_BACKUP_SUFFIX = ".bak"; // <file>.<ts>.bak
-// D-ORPHAN-WAL-1: context.db missing, its -wal/-shm left. D8 names each file and its size; the heal moves them whole
-// into <projectDir>/orphan-<UTC stamp>/ and starts a new context.db. Nothing is deleted or cut (D-NO-TRUNCATE-1).
+// D19: context.db missing, its WAL/SHM left. Preserve every file in place for offline recovery.
 export interface OrphanFile { path: string; bytes: number; }
 const orphanList = (files: readonly OrphanFile[]): string => files.map((f) => `${f.path} (${f.bytes} bytes)`).join(", ");
-export const ORPHAN_DIR_PREFIX = "orphan-"; // <projectDir>/orphan-20261103T120102Z/
 export function D8_ORPHAN_DETAIL(files: readonly OrphanFile[]): string { return `context.db is gone, its WAL files are still here: ${orphanList(files)}`; }
-export const D8_ORPHAN_FIX = "run ctx_doctor once; it keeps these files in a dated folder and starts a new index";
-export function D8_ORPHAN_HEALED_DETAIL(dir: string, moved: readonly OrphanFile[], dbPath: string): string {
-  return `moved the WAL files of the missing context.db, whole and unchanged, to ${dir}: ${orphanList(moved)}; new index at ${dbPath}; the old WAL is kept there, to restore it put the original context.db back next to it`;
-}
-export const D8_ORPHAN_HEALED_FIX = "run ctx_doctor again; D8 then reads PASS";
-export function D8_ORPHAN_MOVE_FAILED(detail: string, cause: string): string { return `${detail}; moving them aside failed: ${cause}`; }
+export const D8_ORPHAN_FIX = D8_INTEGRITY_FIX;
 // D-ORPHAN-WAL-1: ctx_doctor keeps its report when its own journal row cannot be written; this one line says so.
 export const DOCTOR_TOOL_NAME = "ctx_doctor"; // the one tool whose reply survives a failed journal write
 export function JOURNAL_SKIPPED_LINE(cause: string): string { return `Journal row for this call skipped: ${cause}`; }
@@ -822,8 +814,6 @@ export function D11_RUNTIME_DETAIL(lang: string, unreadable: readonly string[]):
 export function D11_RUNTIME_FIX(lang: string): string { return `install ${lang}, or turn off its app alias and PATH entry that cannot be read`; }
 // doctor-heal.ts: D8 heal (impl/07 §5 step 7). Order: main file, then WAL, then SHM.
 export const DB_SIBLING_SUFFIXES = Object.freeze(["", DB_WAL_SUFFIX, DB_SHM_SUFFIX] as const);
-export const HEAL_TMP_SUFFIX = ".heal"; // VACUUM INTO <context.db>.heal, then rename over context.db
-export const HEAL_TS_SEP = "."; // context.db.<ts>.bak
 // verify-sums.ts: SHA256SUMS (impl/07 §6 step 4b, impl/13 §4).
 export const SUMS_LINE_END = "\n";
 export const HASH_ENCODING = "hex";

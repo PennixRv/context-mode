@@ -1,2 +1,2 @@
 Example: `ctx_purge({source:"old-docs"})`. Required: one of session, source, project.
-Deletes stored data: one session, one indexed source, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data.
+Deletes stored data: session clears only that session's event log and retains indexed content; source deletes one exact indexed source (use its short handle; ambiguous labels are rejected); project deletes all stored events and indexed sources for this project. This cannot be undone. Use it only when the user asks to forget or reset data.

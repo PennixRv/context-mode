@@ -4,7 +4,7 @@
 // (ContentStore + SessionDB + auto-memory, oldest first, epoch-ms `after` cursor).
 import { z } from "zod/v4";
 import { DECISION_SOURCE, LABEL_PAGE_BYTES, OUTPUT_CAP, SEARCH_PAGE_SIZE, SEARCH_REPLY_HITS, SNIPPET_MAX_BYTES } from "../contracts/constants.ts";
-import { formatError } from "../contracts/errors.ts";
+import { CtxError, formatError } from "../contracts/errors.ts";
 import type { CtxSearchInput, DbHandle, Hit, SearchScope, TimelineRow, ToolContext, ToolReply } from "../contracts/types.ts";
 import { capBytes } from "../sandbox/cap.ts";
 import { closeDb, openDb } from "../store/db.ts";
@@ -28,12 +28,16 @@ export const ctxSearchSchema = z.object({
   after: z.number().int().nonnegative().optional(),
 }, { error: unknownField }).strict();
 
+// Resolved once at the tool boundary; never turn a chosen id back into a label-only query.
+type SearchInput = CtxSearchInput & { sourceId?: number };
+
 // Source count for the zero-hit line (PRD §8): the same scope and source filter ftsQuery applies.
 const COUNT_SOURCES = `
 SELECT COUNT(*) AS n FROM sources
 WHERE (:scope <> 'session' OR session_id = :session_id)
   AND (:scope <> 'worktree' OR worktree = :worktree)
-  AND (:source IS NULL OR label = :source)`;
+  AND (:source IS NULL OR label = :source)
+  AND (:source_id IS NULL OR id = :source_id)`;
 
 function bytes(s: string): number {
   return Buffer.byteLength(s, "utf8");
@@ -47,12 +51,13 @@ function invalid(field: string, action: string): ToolReply {
   return reply(formatError("INVALID_ARGS", { field, action }), true);
 }
 
-function sourceCount(db: DbHandle, scope: SearchScope, ctx: ToolContext, source: string | undefined): number {
+function sourceCount(db: DbHandle, scope: SearchScope, ctx: ToolContext, source: string | undefined, sourceId?: number): number {
   const row = db.raw.prepare(COUNT_SOURCES).get({
     scope,
     session_id: ctx.sessionId,
     worktree: ctx.project.worktree,
     source: source ?? null,
+    source_id: sourceId ?? null,
   }) as { n: number };
   return Number(row.n);
 }
@@ -63,7 +68,7 @@ interface MemorySide { rows: TimelineRow[]; named: boolean }
 
 function zeroHits(db: DbHandle, scope: SearchScope, ctx: ToolContext, source: string | undefined, mem: MemorySide, nm: Named, queries: string[], offset = 0): ToolReply {
   // D-MEMORY-SOURCE-1: the count holds the memory files in the scope with the indexed sources.
-  const inScope = sourceCount(db, scope, ctx, source);
+  const inScope = sourceCount(db, scope, ctx, source, nm.pick?.id ?? undefined);
   const n = inScope + mem.rows.length;
   // D-LABEL-HANDLE-2: past the last hit the reply says so (the hits are behind, not missing).
   if (offset > 0) return reply("No more hits past offset " + offset + ' in scope "' + scope + '" across ' + n + " source(s).", false);
@@ -73,7 +78,7 @@ function zeroHits(db: DbHandle, scope: SearchScope, ctx: ToolContext, source: st
   const pick = nm.pick;
   if (pick === null || mem.named || inScope > 0) return reply(head, false);
   if (pick.id !== null) {
-    const wider: SearchScope = scope === "session" && sourceCount(db, "worktree", ctx, source) > 0 ? "worktree" : "project";
+    const wider: SearchScope = scope === "session" && sourceCount(db, "worktree", ctx, source, pick.id) > 0 ? "worktree" : "project";
     return reply(head + "\nSource " + JSON.stringify(nm.arg) + ' is stored in scope "' + wider + '": ' + callText(queries, wider, nm.arg, "") + " searches it.", false);
   }
   return reply(head + "\n" + unknownSource(db, scope, ctx, nm.arg as string), true);
@@ -115,7 +120,7 @@ function named(given: string | undefined, pick: SourcePick | null): Named {
 
 // D-LABEL-HANDLE-2: empty `queries` on one stored source -> its card: handle, label size, chunks, bytes, then the
 // stored label whole, LABEL_PAGE_BYTES a page; `offset` is the label byte offset of the page.
-function sourceCard(db: DbHandle, id: number, input: CtxSearchInput, scope: SearchScope, arg: string): ToolReply | null {
+function sourceCard(db: DbHandle, id: number, input: SearchInput, scope: SearchScope, arg: string): ToolReply | null {
   const row = sourceCardRow(db, id);
   if (row === null) return null;
   const pg = labelPage(row.label, input.offset ?? 0, LABEL_PAGE_BYTES);
@@ -136,28 +141,28 @@ function callText(queries: string[], scope: SearchScope, source: string | undefi
 
 // ADR-0009 §8.2: with source:"decision", empty `queries` (or a query with no words) lists every
 // decision row in scope, newest first, paged by `offset` like any relevance page.
-function decisionQueries(input: CtxSearchInput): string[] {
+function decisionQueries(input: SearchInput): string[] {
   return input.source === DECISION_SOURCE && input.queries.length === 0 ? [""] : input.queries;
 }
 
 // D-SEARCH-REPLY-1: a relevance reply holds SEARCH_REPLY_HITS hits; the decision list keeps SEARCH_PAGE_SIZE.
-function pageSize(input: CtxSearchInput): number {
+function pageSize(input: SearchInput): number {
   return input.source === DECISION_SOURCE ? SEARCH_PAGE_SIZE : SEARCH_REPLY_HITS;
 }
 
 // `extra` asks for hits past the page, so the caller knows whether a `More:` line has anything behind it.
-function page(db: DbHandle, q: string, input: CtxSearchInput, scope: SearchScope, ctx: ToolContext, offset: number, extra = 0): { hits: Hit[]; fallback: boolean } {
+function page(db: DbHandle, q: string, input: SearchInput, scope: SearchScope, ctx: ToolContext, offset: number, extra = 0): { hits: Hit[]; fallback: boolean } {
   const size = pageSize(input) + extra;
   if (input.source === DECISION_SOURCE && q.trim() === "") {
     return { hits: ftsListSource(db, DECISION_SOURCE, scope, ctx.project, ctx.sessionId, size, offset), fallback: false };
   }
-  const hits = ftsQuery(db, q, scope, ctx.project, ctx.sessionId, size, offset, input.source);
+  const hits = ftsQuery(db, q, scope, ctx.project, ctx.sessionId, size, offset, input.source, input.sourceId === undefined ? undefined : [input.sourceId]);
   // H9 (D-HL-H9-1): the replace handle line names a source and uses the command as the query. When no query
   // word is in that source, the source's chunks are listed by position, so the handle line always returns rows.
   if (hits.length > 0 || input.source === undefined) return { hits, fallback: false };
-  const any = offset === 0 ? hits : ftsQuery(db, q, scope, ctx.project, ctx.sessionId, 1, 0, input.source);
+  const any = offset === 0 ? hits : ftsQuery(db, q, scope, ctx.project, ctx.sessionId, 1, 0, input.source, input.sourceId === undefined ? undefined : [input.sourceId]);
   if (any.length > 0) return { hits, fallback: false };
-  return { hits: ftsListSource(db, input.source, scope, ctx.project, ctx.sessionId, size, offset), fallback: true };
+  return { hits: ftsListSource(db, input.source, scope, ctx.project, ctx.sessionId, size, offset, input.sourceId), fallback: true };
 }
 
 // D-M2-JSON-3: a `source` that holds a JSON array of objects answers with whole rows, BM25-ranked over the row
@@ -168,13 +173,14 @@ const JSON_SOURCE_MAX_BYTES = 8 * 1024 * 1024;
 const JSON_SOURCE = `
 SELECT id, bytes_total FROM sources
 WHERE label = :source
+  AND (:source_id IS NULL OR id = :source_id)
   AND (:scope <> 'session' OR session_id = :session_id)
   AND (:scope <> 'worktree' OR worktree = :worktree)
 ORDER BY id DESC LIMIT 1`;
 
-function jsonRowsReply(db: DbHandle, input: CtxSearchInput, scope: SearchScope, ctx: ToolContext, nm: Named): ToolReply | null {
+function jsonRowsReply(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named): ToolReply | null {
   if (input.source === undefined || input.source === DECISION_SOURCE || input.queries.length === 0) return null;
-  const src = db.raw.prepare(JSON_SOURCE).get({ source: input.source, scope, session_id: ctx.sessionId, worktree: ctx.project.worktree }) as { id: number; bytes_total: number } | undefined;
+  const src = db.raw.prepare(JSON_SOURCE).get({ source: input.source, source_id: input.sourceId ?? null, scope, session_id: ctx.sessionId, worktree: ctx.project.worktree }) as { id: number; bytes_total: number } | undefined;
   if (src === undefined || Number(src.bytes_total) > JSON_SOURCE_MAX_BYTES) return null;
   const bodies = (db.raw.prepare("SELECT body FROM chunks WHERE source_id = ? ORDER BY CAST(ord AS INTEGER)").all(Number(src.id)) as unknown as Array<{ body: string }>).map((r) => r.body);
   const parsed = jsonRows(bodies.join("")) ?? jsonRows(bodies.join("\n"));
@@ -259,8 +265,8 @@ const contentIn = (hits: Hit[], n: number): number => hits.slice(0, n).filter((h
 // query (and every later one) gets a `More:` line starting at the first hit not shown (D-M2-6).
 // D-SEARCH-SMALL-1: a hit already shown for an earlier query of the call is named in one `Same as above:` line,
 // so a query never gets an empty block; a hit that was only left out of an earlier query still shows here.
-function relevance(db: DbHandle, given: CtxSearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, indexed: boolean): ToolReply {
-  const input: CtxSearchInput = { ...given, queries: decisionQueries(given) };
+function relevance(db: DbHandle, given: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, indexed: boolean): ToolReply {
+  const input: SearchInput = { ...given, queries: decisionQueries(given) };
   const offset = input.offset ?? 0;
   const size = pageSize(input);
   // D-UNIFIED-MEMORY-1: with no source, memory hits join the first page and the cursor counts content hits.
@@ -273,7 +279,7 @@ function relevance(db: DbHandle, given: CtxSearchInput, scope: SearchScope, ctx:
   const fetched: Hit[][] = input.queries.map((q) => {
     if (ms.named) {
       const want = offset + size + 1;
-      const content = indexed ? ftsQuery(db, q, scope, ctx.project, ctx.sessionId, want, 0, input.source) : [];
+      const content = indexed ? ftsQuery(db, q, scope, ctx.project, ctx.sessionId, want, 0, input.source, input.sourceId === undefined ? undefined : [input.sourceId]) : [];
       return mergeMemory(content, memoryHits(mem, q, want)).slice(offset, want);
     }
     const result = page(db, q, input, scope, ctx, offset, 1);
@@ -365,9 +371,9 @@ function timelineLine(r: TimelineRow): string {
 
 // ADR-0009 §8.1 rules 1-8, D-M2-3, D-M2-T3-1. Lines are added a whole timestamp group at a time;
 // a group that does not fit ends the page there, so the `after` cursor never skips a row (M18).
-function timeline(db: DbHandle, input: CtxSearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide): ToolReply {
+function timeline(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide): ToolReply {
   // D-M2-T9-1: memory files belong to the worktree, not to a session (ms.rows is empty for scope "session").
-  const page = ftsQueryTimeline(db, scope, ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, input.after ?? null, input.source, ms.rows);
+  const page = ftsQueryTimeline(db, scope, ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, input.after ?? null, input.source, ms.rows, input.sourceId);
   if (page.rows.length === 0) return zeroHits(db, scope, ctx, input.source, ms, nm, input.queries);
 
   const moreLine = (ts: number): string =>
@@ -401,17 +407,17 @@ function timeline(db: DbHandle, input: CtxSearchInput, scope: SearchScope, ctx: 
   return reply(lines.join("\n"), false);
 }
 
-function answer(db: DbHandle, input: CtxSearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, indexed: boolean, sort: string, pick: SourcePick | null): ToolReply {
+function answer(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, indexed: boolean, sort: string, pick: SourcePick | null): ToolReply {
   if (sort === "timeline") return timeline(db, input, scope, ctx, nm, ms);
   if (pick !== null && pick.id !== null && input.queries.length === 0) {
     const card = sourceCard(db, pick.id, input, scope, nm.arg as string);
-    if (card !== null) return card;
+    if (card !== null && sourceCount(db, scope, ctx, input.source, pick.id) > 0) return card;
   }
   const rows = ms.named ? null : jsonRowsReply(db, input, scope, ctx, nm);
   return rows ?? relevance(db, input, scope, ctx, nm, ms, indexed);
 }
 
-async function handler(input: CtxSearchInput, ctx: ToolContext): Promise<ToolReply> {
+async function handler(input: SearchInput, ctx: ToolContext): Promise<ToolReply> {
   const sort = input.sort ?? "relevance";
   // DECISIONS-r9 M23, ADR-0009 §8.1 rule 6. 0 is the first page of either cursor, so only a non-zero
   // value pages; whole-schema clients send offset:0 and after:0 (D-R54-SEARCH-ZERO-1, #1354).
@@ -432,7 +438,7 @@ async function handler(input: CtxSearchInput, ctx: ToolContext): Promise<ToolRep
     // D-LABEL-HANDLE-1: a stored label wins, then a short id, then a label without its "#" suffix (pickSource).
     const given = input.source;
     const pick = given !== undefined && given !== DECISION_SOURCE ? pickSource(db, given) : null;
-    if (pick !== null) input = { ...input, source: pick.label };
+    if (pick !== null) input = { ...input, source: pick.label, sourceId: pick.id ?? undefined };
     const nm = named(given, pick);
     const indexed = pick !== null && pick.id !== null;
     // D-MEMORY-SOURCE-1: a source that is a memory file's label, or its label as a hit shows it ("memory AGENTS.md").
@@ -448,6 +454,9 @@ async function handler(input: CtxSearchInput, ctx: ToolContext): Promise<ToolRep
     // D-MEMORY-SOURCE-1: scope "session" holds no memory file; one line names the scope that holds it.
     const call = callText(input.queries, "worktree", nm.arg, sort === "timeline" ? 'sort:"timeline"' : "");
     return reply(out.text + "\nMemory file " + file.label + ' is in scope "worktree": ' + call + " searches it.", out.isError);
+  } catch (err) {
+    if (err instanceof CtxError) return reply(err.toLine(), true);
+    throw err;
   } finally {
     closeDb(db);
   }
