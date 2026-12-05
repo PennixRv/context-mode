@@ -1020,6 +1020,7 @@ export const CODEX_OMIT_DEFERRED: readonly string[] = Object.freeze(["deferred"]
 // auto|prompt|approve) lets our own read-only ctx tools run, the same key the plugin mcp.json sets.
 export const CODEX_APPROVAL_MODE_FIELD = "default_tools_approval_mode";
 export const CODEX_APPROVAL_APPROVE = "approve";
+export const COPILOT_MCP_CONFIG_FILE = "mcp-config.json";
 export const OWN_MCP_ENTRY: Readonly<Partial<Record<AgentId, OwnMcpEntry>>> = Object.freeze({
   codex: { file: [".codex", "config.toml"], key: ["mcp_servers", SERVER_KEY], fields: { [CODEX_OMIT_TOOLS_FROM_FIELD]: CODEX_OMIT_DEFERRED, [CODEX_APPROVAL_MODE_FIELD]: CODEX_APPROVAL_APPROVE } },
   vscode: { file: [VSCODE_MCP_FILE], key: ["servers", SERVER_KEY] },

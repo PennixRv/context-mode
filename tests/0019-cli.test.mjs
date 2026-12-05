@@ -13,6 +13,7 @@ import { ADAPTERS } from "../src/adapters/table.ts";
 import { TOOL_ORDER, UNSUPPORTED_HOSTS } from "../src/core/contracts/constants.ts";
 import { vscodeUserDirOf } from "../src/core/project/config-dir.ts";
 import { isEntry } from "../src/entries/is-entry.ts";
+import { buildRegistry, printPlan, shellWord, whichBin } from "../src/setup/index.ts";
 
 // Serial: tests share one scratch dir and one built package from before(); every CLI call is spawnSync, which blocks the event loop.
 describe("ADR-0019 cli", () => {
@@ -67,6 +68,7 @@ describe("ADR-0019 cli", () => {
       writeFileSync(path.join(dir, "server.mjs"), FAKE_SERVER);
       writeFileSync(path.join(dir, "hook.mjs"), FAKE_HOOK);
       writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "context-mode", version: "2.0.0", type: "module" }));
+      cpSync(path.join(out, "hooks"), path.join(dir, "hooks"), { recursive: true });
       cpSync(path.join(REPO, "skills"), path.join(dir, "skills"), { recursive: true }); // ADR-0020: package ships skills/
       cpSync(path.join(REPO, "skills"), path.join(dir, "pi", "skills"), { recursive: true }); // D-HQ-SKILLS-1: pi prefix is ""
       cpSync(path.join(REPO, "skills"), path.join(dir, "claude-code", "skills"), { recursive: true }); // D-HQ-SKILLS-2
@@ -93,8 +95,8 @@ describe("ADR-0019 cli", () => {
       chmodSync(file, 0o755);
     }
 
-    function run(s, args, { env = {}, input = "", timeout = 60_000 } = {}) {
-      const r = spawnSync(process.execPath, [path.join(s.pkg, "cli.mjs"), ...args], { encoding: "utf8", input, timeout, env: { ...s.env, ...env } });
+    function run(s, args, { env = {}, input = "", timeout = 60_000, cwd } = {}) {
+      const r = spawnSync(process.execPath, [path.join(s.pkg, "cli.mjs"), ...args], { encoding: "utf8", input, timeout, cwd, env: { ...s.env, ...env } });
       assert.equal(r.error, undefined, `context-mode ${args.join(" ")} did not finish: ${r.error}`);
       return r;
     }
@@ -113,7 +115,10 @@ describe("ADR-0019 cli", () => {
         if (!existsSync(d)) return;
         for (const e of readdirSync(d, { withFileTypes: true })) {
           const f = path.join(d, e.name);
-          if (e.isDirectory()) walk(f); else outMap[path.relative(dir, f)] = readFileSync(f, "utf8");
+          if (e.isDirectory()) {
+            outMap[path.relative(dir, f) + "/"] = "directory";
+            walk(f);
+          } else outMap[path.relative(dir, f)] = readFileSync(f).toString("base64");
         }
       };
       walk(dir);
@@ -325,10 +330,7 @@ describe("ADR-0019 cli", () => {
     });
 
 
-    test("D19: native CLI doctor with a read-only fixture host leaves every data and owner file untouched", (t) => {
-      const s = sandbox(t);
-      codexHome(s);
-      fakeBin(s, "codex", `printf '%s\\n' '{"installed":[]}'`);
+    function retainedFamilies(s) {
       const projects = path.join(s.home, ".context-mode", "projects");
       const corrupt = path.join(projects, "a".repeat(16));
       const orphan = path.join(projects, "b".repeat(16));
@@ -340,10 +342,69 @@ describe("ADR-0019 cli", () => {
         writeFileSync(path.join(dir, "context.db-wal"), "WAL retained");
         writeFileSync(path.join(dir, "context.db-shm"), "SHM retained");
       }
+    }
+
+    test("D19: native CLI doctor with a read-only fixture host leaves every data and owner file untouched", (t) => {
+      const s = sandbox(t);
+      codexHome(s);
+      fakeBin(s, "codex", `printf '%s\\n' '{"installed":[]}'`);
+      retainedFamilies(s);
       const before = snapshot(s.home);
       const result = run(s, ["doctor", "--agents", "codex"]);
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.deepEqual(snapshot(s.home), before, "CLI doctor neither repairs nor moves a database family");
+    });
+
+    test("D19: native CLI doctor never runs any host, server or hook probe", (t) => {
+      const s = sandbox(t);
+      for (const bin of ["codex", "claude", "gemini", "qwen", "copilot", "code", "kiro-cli", "zcode", "pi", "opencode", "omp"]) {
+        fakeBin(s, bin, 'mkdir -p "$HOME/host-started"; echo unexpected >> "$LOG"; exit 99');
+      }
+      for (const bundle of ["server.mjs", "hook.mjs"]) {
+        writeFileSync(path.join(s.pkg, bundle), 'import { mkdirSync } from "node:fs"; mkdirSync(process.env.HOME + "/probe-started"); process.exit(99);\n');
+      }
+      const before = snapshot(s.home);
+      const r = run(s, ["doctor", "--agents", ADAPTERS.map((a) => a.id).join(","), "--json"], { cwd: s.home });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.deepEqual(snapshot(s.home), before, "all host diagnostics stay on disk");
+      assert.equal(existsSync(s.env.LOG), false, "no host binary was started");
+      const report = JSON.parse(r.stdout);
+      assert.equal(report.agents.length, ADAPTERS.length);
+      for (const agent of report.agents) {
+        const runtime = agent.checks.find((c) => c.name === "runtime");
+        assert.equal(runtime?.warn, true, agent.id);
+        assert.match(runtime.detail, /UNKNOWN/);
+        assert.ok(!agent.checks.some((c) => ["list", "mcp", "hook-runs"].includes(c.name)), agent.id);
+      }
+      rmSync(path.join(s.pkg, "server.mjs"));
+      const missing = run(s, ["doctor", "--agents", "codex", "--json"], { cwd: s.home });
+      assert.equal(missing.status, 1);
+      assert.match(JSON.parse(missing.stdout).error, /server.mjs is missing/);
+      assert.deepEqual(snapshot(s.home), before);
+    });
+
+    test("D19: native CLI doctor with real Codex preserves isolated HOME and CODEX_HOME", (t) => {
+      const codex = whichBin("codex", process.env);
+      if (!codex) { t.skip("real Codex is not installed"); return; }
+      const s = sandbox(t);
+      s.pkg = out;
+      s.env.PATH = [path.dirname(codex), s.env.PATH].join(path.delimiter);
+      s.env.CODEX_HOME = path.join(s.home, "custom-codex");
+      retainedFamilies(s);
+      const row = buildRegistry({ home: s.home, pkgDir: s.pkg, env: s.env }).find((r) => r.id === "codex");
+      // Populate an isolated disk fixture without asking Codex or changing a real installation.
+      for (const step of printPlan(row).steps) {
+        if (step.kind === "run") continue;
+        mkdirSync(path.dirname(step.file), { recursive: true });
+        writeFileSync(step.file, step.block);
+      }
+      const before = snapshot(s.home);
+      const r = run(s, ["doctor", "--agents", "codex", "--json"], { cwd: s.home });
+      assert.deepEqual(snapshot(s.home), before, "real host availability must not create Codex runtime files");
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      const agent = JSON.parse(r.stdout).agents[0];
+      assert.equal(agent.checks.find((c) => c.name === "config")?.ok, true);
+      assert.match(agent.checks.find((c) => c.name === "runtime")?.detail, /UNKNOWN/);
     });
 
     // ---------- doctor ----------
@@ -409,7 +470,25 @@ describe("ADR-0019 cli", () => {
 
     /** A fake agent CLI: logs every call; `... list` prints context-mode once an install command ran. */
     function fakeAgentBin(s, name) {
-      const script = `echo "${name} $*" >> "$LOG"\ncase "$*" in *list*) [ -f "$LOG.done" ] && echo context-mode;; *) touch "$LOG.done";; esac\nexit 0`;
+      // These hosts record installation on disk; CLI doctor no longer asks their list commands.
+      const records = {
+        pi: [[".pi/agent/settings.json", { packages: [s.pkg] }]],
+        omp: [
+          [".omp/plugins/omp-plugins.lock.json", { plugins: { "context-mode": { enabled: true } } }],
+          [".omp/plugins/package.json", { dependencies: { "context-mode": s.pkg } }],
+        ],
+        claude: [[".claude/plugins/installed_plugins.json", { version: 2, plugins: { "context-mode@context-mode": [{ scope: "user", installPath: s.pkg, version: "2.0.0" }] } }]],
+        copilot: [[".copilot/mcp-config.json", { mcpServers: { "context-mode": { command: SETUP_NODE, args: [path.join(s.pkg, "server.mjs"), "--agent", "copilot-cli"] } } }]],
+      }[name] ?? [];
+      let record = records.map(([file, data]) => {
+        const target = path.join(s.home, file);
+        return `mkdir -p ${shellWord(path.dirname(target))}\nprintf '%s' ${shellWord(JSON.stringify(data))} > ${shellWord(target)}`;
+      }).join("\n");
+      if (name === "gemini" || name === "qwen") {
+        const dir = path.join(s.home, "." + name, "extensions");
+        record = `mkdir -p ${shellWord(dir)}\nln -s ${shellWord(s.pkg)} ${shellWord(path.join(dir, "context-mode"))}`;
+      }
+      const script = `echo "${name} $*" >> "$LOG"\ncase "$*" in *list*) [ -f "$LOG.done" ] && echo context-mode;; *) touch "$LOG.done"\n${record}\n;; esac\nexit 0`;
       if (name !== "claude") return fakeBin(s, name, script);
       // OPEN-ITEMS H8: setup runs only the real Claude Code, so the fake lives in npm's layout for @anthropic-ai/claude-code.
       const pkg = path.join(s.root, "npm", "lib", "node_modules", "@anthropic-ai", "claude-code");
@@ -467,6 +546,16 @@ describe("ADR-0019 cli", () => {
         const d = run(s, ["doctor", "--agents", a.id, "--json"]);
         assert.equal(d.status, 0, d.stdout + d.stderr);
         assert.equal(JSON.parse(d.stdout).agents.find((x) => x.id === a.id).status, "PASS");
+        if (a.id === "copilot-cli") {
+          const file = path.join(s.home, ".copilot", "mcp-config.json");
+          const config = JSON.parse(readFileSync(file, "utf8"));
+          config.mcpServers["context-mode"].args[0] = path.join(s.root, "other", "server.mjs");
+          writeFileSync(file, JSON.stringify(config));
+          const before = snapshot(s.home);
+          const wrong = run(s, ["doctor", "--agents", a.id, "--json"]);
+          assert.equal(wrong.status, 1, wrong.stdout + wrong.stderr);
+          assert.deepEqual(snapshot(s.home), before, "a wrong recorded server path is reported without repair");
+        }
       });
     }
 

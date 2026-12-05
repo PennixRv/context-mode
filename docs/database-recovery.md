@@ -28,7 +28,13 @@ replacement has been removed. A second doctor call does not turn unrecoverable
 data or an orphan WAL into a passing empty database.
 
 The native `context-mode doctor --agents <agent>` CLI remains strictly read-only.
-It does not perform the MCP repair. Project retention ignores directories that
+It inspects configuration and recorded installation files without starting host
+list commands, app servers, MCP servers or hook probes, or opening project
+databases. A passing disk check does not verify loading or execution: runtime
+and hook-trust evidence remain `UNKNOWN`. Active checks belong to the separately
+authorized installation or running-host verification route, not this CLI.
+
+Project retention ignores directories that
 are not project keys, missing main databases, and unrecognized schema versions;
 opening a new project must not turn an unrelated directory into an empty
 database eligible for deletion.

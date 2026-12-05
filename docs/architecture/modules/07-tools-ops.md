@@ -176,13 +176,15 @@ export function runDoctorChecks(ctx: ToolContext, adapter: AdapterRow): Promise<
 ```
 
 ### Purpose
-`ctx_doctor` MCP tool. Read-only. Runs D1–D10 in order, returns the `buildReport` table. The 7th of the 9 fixed tools (`TOOL_ORDER[6]`).
+`ctx_doctor` MCP tool. Runs D1–D11 in order and returns the diagnostic report. It can repair indexes inside a verified SQLite transaction, write a failure report, and index a large report; it is not read-only. The 7th of the 9 fixed tools (`TOOL_ORDER[6]`).
+
+The native CLI uses `setup/engine.ts:inspectInstallation` for disk-only checks, not the setup engine's active `runDoctor` verification. It starts no host, MCP server or hook subprocess, opens no project database, and leaves loading, hook trust and execution `UNKNOWN`.
 
 ### Inputs
 `ctx: ToolContext` (built by server per 00-architecture.md §5.2 step 2: `project`, `sessionId`, `turn`, `signal`, `clientInfo`, `protocolVersion`).
 
 ### Output
-`ToolReply { text, isError: false, sandboxBytes }` — `text` is `buildReport(rows)`. `isError` is `false` even when rows contain FAIL entries (a FAIL row is data, not a tool error; ADR-0010 "never writes files… except the one exception in D8").
+`ToolReply { text, isError: false, sandboxBytes }` — `text` contains the report, or its summary and a stored-source pointer when over the reply cap. `isError` is `false` even when rows contain FAIL entries (a FAIL row is data, not a tool error).
 
 ### Steps (`ctxDoctor.handler`)
 1. Resolve `adapter = getAdapter(ctx.project.agent)` (module `adapters`).

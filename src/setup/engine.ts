@@ -22,7 +22,7 @@ import { nodeTooOld } from "../core/hooks/fallback.ts";
 import { ADAPTERS, getAdapter } from "../adapters/table.ts";
 import type { AgentId, HostConfigFormat, V1Finding } from "../core/contracts/types.ts";
 import { detectV1 } from "../core/ops/detect-v1.ts";
-import { isNativeOpencodeEntry, OPENCODE_PACKAGE_DIR_HINT, opencodeDirPlugin, opencodeDirPlugins, opencodePluginDirs, opencodeProjectDir } from "../core/ops/doctor-config.ts";
+import { checkHostConfig, isNativeOpencodeEntry, OPENCODE_PACKAGE_DIR_HINT, opencodeDirPlugin, opencodeDirPlugins, opencodePluginDirs, opencodeProjectDir } from "../core/ops/doctor-config.ts";
 import { atomicWriteFile, renameWithRetry, unlinkWithRetry } from "../core/ops/atomic-file.ts";
 import { editHostConfigText, hostConfigValueAt, parseHostConfig } from "../core/ops/host-config.ts";
 import { OMP_DISABLED_SERVERS_KEY, ompImportFiles, ompImportsUs } from "../core/ops/omp-import.ts";
@@ -1414,8 +1414,47 @@ async function setupRow(row: CheckRow, ctx: SetupContext, run: Run, dryRun: bool
   return res;
 }
 
-/** doctor (read-only): plan each agent without writing; pending changes or v1 entries are a FAIL that names the
- *  setup command; an agent with nothing to change runs the same verify checks as setup. */
+/** CLI doctor reads files only: even host list commands and server probes can initialize runtime state. */
+export async function inspectInstallation(opts: SetupOptions): Promise<SetupResult> {
+  const ctx: SetupContext = { home: opts.home, pkgDir: opts.pkgDir, env: opts.env, cwd: opts.cwd };
+  const reg = buildRegistry(ctx);
+  for (const file of [SERVER_BUNDLE, HOOK_BUNDLE]) {
+    if (!existsSync(path.join(ctx.pkgDir, file))) return { exitCode: 1, agents: [], error: `preflight: ${path.join(ctx.pkgDir, file)} is missing` };
+  }
+  const agents: AgentResult[] = [];
+  for (const id of opts.agents ?? detectAgents(reg, ctx)) {
+    opts.onAgent?.(id, "start");
+    const checks: Check[] = [];
+    let v1: V1Finding[] = [];
+    try {
+      const config = checkHostConfig(getAdapter(id), ctx.env, ctx.cwd ?? process.cwd());
+      checks.push({ name: "config", ok: config.status === "PASS", detail: config.detail });
+      const row = reg.find((r) => r.id === id)!;
+      const copy = copyCheck(row, ctx.pkgDir);
+      if (copy) checks.push(copy);
+      if (id === "codex") checks.push(...missingPinnedChecks(row));
+      v1 = detectV1(id, ctx.home, {
+        claudeDir: claudeDirOf(ctx.env, ctx.home), codexDir: codexDirOf(ctx.env, ctx.home),
+        geminiDir: geminiDirOf(ctx.env, ctx.home), copilotDir: copilotDirOf(ctx.env, ctx.home),
+        kiroDir: kiroDirOf(ctx.env, ctx.home), opencodeDir: opencodeDirOf(ctx.env, ctx.home),
+      });
+      if (v1.some((f) => !UPGRADE_REPORT_ONLY_REASONS.includes(f.reason) && !UPGRADE_KEEP_ASIDE_REASONS.includes(f.reason))) {
+        checks.push({ name: "v1", ok: false, detail: V1_FORM_REASON });
+      }
+    } catch (e) {
+      checks.push({ name: "config", ok: false, detail: (e as Error).message });
+    }
+    checks.push({ name: "runtime", ok: true, warn: true, detail: "UNKNOWN: host loading, hook trust and execution were not probed; disk checks only" });
+    const bad = checks.filter((c) => !c.ok);
+    const res: AgentResult = { id, status: bad.length ? "FAIL" : "PASS", v1, changes: [], checks };
+    if (bad.length) res.reason = bad.map((c) => `${c.name}: ${c.detail}`).join("; ");
+    agents.push(res);
+    opts.onAgent?.(id, "done", res);
+  }
+  return { exitCode: agents.some((a) => a.status === "FAIL") ? 1 : 0, agents };
+}
+
+/** Setup-engine verification may start hosts and probes; the strictly read-only CLI uses inspectInstallation. */
 export const V1_FORM_REASON = "old context-mode entry, run: context-mode setup";
 export const NOT_SET_UP_REASON = "not set up, run context-mode setup";
 export async function runDoctor(opts: SetupOptions): Promise<SetupResult> {

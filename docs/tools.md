@@ -17,7 +17,9 @@ Each tool rejects an unknown input field with `UNKNOWN_FIELD`.
 
 An explicit indexed source is resolved once to its ID for matching, fallback, JSON rows, timeline and deletion. A unique label (including either path slash form) remains accepted; ambiguous labels require a short source handle. Source-scoped queries still obey their requested session/worktree/project scope. Session purge is event-log cleanup, not a request to forget indexed content.
 
-MCP doctor never renames or replaces a database or its WAL/SHM. If transactional repair cannot pass integrity verification and commit, or ownership is unknown, it reports failure with [offline recovery instructions](database-recovery.md). Native CLI doctor remains strictly read-only.
+MCP doctor never renames or replaces a database or its WAL/SHM. If transactional repair cannot pass integrity verification and commit, or ownership is unknown, it reports failure with [offline recovery instructions](database-recovery.md).
+
+Native CLI doctor inspects configuration and recorded installation files only. It does not start host list commands, app servers, MCP servers or hook probes, and does not open project databases. Its `PASS` means the reported disk checks passed; host loading, hook trust and execution remain `UNKNOWN`. Use the authorized installation or running-host verification route for active checks.
 
 ## ctx_execute
 

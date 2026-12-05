@@ -16,7 +16,7 @@ import { dataRootOf, homeDirOf } from "../core/project/config-dir.ts";
 import { formUrl } from "../core/ops/doctor-issue.ts";
 import { formatError } from "../core/contracts/errors.ts";
 import { nodeTooOld } from "../core/hooks/fallback.ts";
-import { buildRegistry, detectAgents, printPlan, printText, runDoctor, runRemove, runSetup } from "../setup/index.ts";
+import { buildRegistry, detectAgents, inspectInstallation, printPlan, printText, runRemove, runSetup } from "../setup/index.ts";
 import type { AgentResult, SetupContext, SetupResult } from "../setup/index.ts";
 import { HELP, parseFlags, UsageError, type Command, type Flags } from "./args.ts";
 
@@ -332,7 +332,7 @@ async function setup(ui: Ui): Promise<number> {
 
 async function doctor(ui: Ui): Promise<number> {
   const spin = spinner(ui);
-  const res = await runDoctor({
+  const res = await inspectInstallation({
     ...ui.ctx, agents: ui.f.agents,
     onAgent: (id, phase) => { if (phase === "start") { spin.stop(); spin.start(`${id}: checking`); } else spin.stop(); },
   });
@@ -343,7 +343,6 @@ async function doctor(ui: Ui): Promise<number> {
   if (!res.agents.length && !res.error && !ui.f.json) { out("No agents found. Run context-mode setup --list."); return EXIT_OK; }
   // doctor is read-only: no report file; --debug prints the report to stderr.
   const code = await finish({ ...ui, clack: undefined }, "doctor", other === undefined ? res : { ...res, unsupportedHost: other.id } as SetupResult, false);
-  const p = ui.clack;
   // Lifecycle owns installation repair; database self-healing in ctx_doctor is unaffected.
   return code;
 }

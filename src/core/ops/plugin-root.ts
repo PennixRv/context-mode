@@ -4,13 +4,13 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  AGENT_HOME_DIR, CLAUDE_PLUGIN_ROOT_ENV, D1_PACKAGE_FILE, CLAUDE_PROJECT_DIR_ENV, DATA_PLUGINS_DIR_NAME, DEFAULT_PLUGIN_SCOPE, ENABLED_PLUGINS_KEY, HOST_CONFIG_DIR_NAME,
+  AGENT_HOME_DIR, CLAUDE_PLUGIN_ROOT_ENV, D1_PACKAGE_FILE, CLAUDE_PROJECT_DIR_ENV, DATA_DIR_ENV, DATA_PLUGINS_DIR_NAME, DEFAULT_PLUGIN_SCOPE, ENABLED_PLUGINS_KEY, HOST_CONFIG_DIR_NAME,
   PLUGIN_SCOPE_RANK, PROJECT_PLUGIN_SCOPES, SETTINGS_FILE, SETTINGS_LOCAL_FILE, EXTENSIONS_DIR_NAME, HOST_PLUGINS_DIR_NAME, INSTALLED_PLUGINS_FILE,
   MCP_ARGS_FIELD, OWN_MCP_ENTRY, PLUGIN_CACHE_DIR_NAME, PLUGIN_CURRENT_LINK, PLUGIN_KEY_SEPARATOR, PLUGIN_NAME, SERVER_ENTRY_FILE, SERVER_KEY,
 } from "../contracts/constants.ts";
 import { CtxError } from "../contracts/errors.ts";
 import type { AdapterRow } from "../contracts/types.ts";
-import { claudeDirOf, geminiDirOf, ownMcpFileOf, requireHomeDir, resolveConfigDir } from "../project/config-dir.ts";
+import { claudeDirOf, dataRootOf, geminiDirOf, ownMcpFileOf, requireHomeDir } from "../project/config-dir.ts";
 import { hostText } from "./host-text.ts";
 import { hostConfigValueAt, parseHostConfig, readHostConfig } from "./host-config.ts";
 
@@ -193,7 +193,7 @@ function candidate(adapter: RootInput, env: NodeJS.ProcessEnv, worktree?: string
       // D-R38-GEMINI-HOME-1: gemini-cli keeps extensions under $GEMINI_CLI_HOME/.gemini when it is set.
       return join(adapter.id === "gemini" ? geminiDirOf(env, requireHomeDir(env)) : join(requireHomeDir(env), ...AGENT_HOME_DIR[adapter.id]), EXTENSIONS_DIR_NAME, PLUGIN_NAME);
     case "plugin":
-      return join(resolveConfigDir(env), DATA_PLUGINS_DIR_NAME, adapter.id, PLUGIN_CURRENT_LINK);
+      return join(dataRootOf(env, env[DATA_DIR_ENV] ? "" : requireHomeDir(env)), DATA_PLUGINS_DIR_NAME, adapter.id, PLUGIN_CURRENT_LINK);
     case "in-process":
       return packageDirOf(dirname(fileURLToPath(import.meta.url)));
   }
