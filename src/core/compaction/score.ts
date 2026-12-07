@@ -16,10 +16,15 @@ export function scoreCandidate(input: ScoreInput): number {
   if (!Object.hasOwn(WEIGHT, input.section)) {
     throw new Error(`compaction: "${String(input.section)}" has no weight; only toolerr, decision, prompt, edit and index rows are scored (ADR-0009 §3, DECISIONS-r11).`);
   }
-  const age = Math.max(0, input.currentTurn - input.itemTurn); // impl/06 §2 step 2: a negative age clamps to 0
+  // Some hosts omit turn metadata. Treat an unknown item turn as current rather than
+  // allowing NaN to poison the ratio and make the whole budgeted selection unstable.
+  const currentTurn = Number.isFinite(input.currentTurn) ? input.currentTurn : 0;
+  const itemTurn = Number.isFinite(input.itemTurn) ? input.itemTurn : currentTurn;
+  const repeatCount = Number.isFinite(input.repeatCount) && input.repeatCount >= 1 ? Math.floor(input.repeatCount) : 1;
+  const age = Math.max(0, currentTurn - itemTurn); // impl/06 §2 step 2: a negative age clamps to 0
   const decay = DECAY_X1000[Math.min(age, DECAY_X1000.length - 1)] as number; // DECISIONS-r9 M6
   let bonus = 1; // 1 + floor(log2(repeatCount)), by halving: integer only
-  for (let n = Math.max(1, input.repeatCount); n > 1; n >>= 1) bonus += 1;
+  for (let n = repeatCount; n > 1; n >>= 1) bonus += 1;
   return Math.round((WEIGHT[input.section] * decay * bonus) / DECAY_SCALE); // DECISIONS-r9 M7: one round at the end
 }
 

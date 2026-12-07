@@ -479,6 +479,12 @@ describe("ADR-0009 section 3: score", { concurrency: CONC }, () => {
     assert.ok(toolerr > decision && decision > prompt, [toolerr, decision, prompt].join(" "));
     assert.throws(() => scoreCandidate({ section: "cost", ...args }));
   });
+
+  test("[M7] score/missing-turn-metadata-stays-finite", () => {
+    const score = scoreCandidate({ section: "prompt", currentTurn: undefined, itemTurn: undefined, repeatCount: undefined });
+    assert.equal(Number.isFinite(score), true);
+    assert.ok(score > 0);
+  });
 });
 
 describe("ADR-0009 section 5: render", { concurrency: CONC }, () => {
@@ -570,6 +576,16 @@ describe("ADR-0009 section 5: render", { concurrency: CONC }, () => {
     const textBytes = bytes("asked #1: " + body);
     assert.ok(out.includes(`\n#1 (${textBytes} B) ctx_resume(seq:1)\n`), out);
     assert.ok(!out.includes("xxxx"), "an oversize item is never cut, only pointed at");
+  });
+
+  test("[M7] render/multiline-row-with-small-first-line-keeps-an-exact-full-row-pointer", () => {
+    const body = "constraint: keep this exact setting\n" + "details ".repeat(100);
+    const out = renderState([
+      row({ seq: 1, kind: "prompt", body, bytes: bytes(body), turn: 1 }),
+      row({ seq: 2, kind: "prompt", body: "next", turn: 1 }),
+    ], 1);
+    assert.ok(out.includes(`#1 (${bytes("asked #1: " + body.split("\n", 1)[0])} B) ctx_resume(seq:1)`), out);
+    assert.ok(!out.includes("details details"), "the continuation is reachable by seq, not cut into the state block");
   });
 
   test("[M4] render/pinned-oversize-last-request-is-a-pointer-too", () => {
@@ -1127,6 +1143,14 @@ describe("ADR-0009 section 7: memory recall", { concurrency: CONC }, () => {
     const p = "why did the login test time out on waitForSelector submit";
     const a = pickRecall(journal(), p, new Set()).text;
     for (let i = 0; i < 5; i++) assert.equal(pickRecall(journal(), p, new Set()).text, a);
+  });
+
+  test("[M7] recall/latest-decision-wins-without-deleting-history", () => {
+    const old = row({ seq: 5, kind: "decision", key: "deploy", body: "Q: deploy? → A: staging" });
+    const newer = row({ seq: 6, kind: "decision", key: "deploy", body: "Q: deploy? → A: production" });
+    const out = pickRecall([...journal(), old, newer], "deploy production", new Set());
+    assert.ok(out.text.includes("#6 decision"), out.text);
+    assert.ok(!out.text.includes("#5 decision"), out.text);
   });
 });
 

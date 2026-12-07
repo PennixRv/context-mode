@@ -193,6 +193,7 @@ export interface Candidate {
   turn: number;
   text: string;         // whole line, never pre-cut
   bytes: number;        // UTF-8 byte length of `text`
+  fullBytes: number;    // UTF-8 byte length of the source row, for exact full-row pointers
   repeatCount: number;  // how many journal rows this candidate folds (same key)
   pinned: boolean;      // true only for the single "last_request" row
 }

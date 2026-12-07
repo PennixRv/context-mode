@@ -34,7 +34,20 @@ function firstLine(body: string): string {
 function make(section: CandidateSection, row: StateEvent, text: string, repeatCount: number, query: string | null): SectionCandidate {
   const bytes = Buffer.byteLength(text, "utf8");
   if (bytes < 1) throw new Error("compaction: empty candidate line (DECISIONS-r9 M9).");
-  return { section, seq: row.seq, turn: row.turn, text, bytes, repeatCount, pinned: section === "last_request", query };
+  const rawBytes = (row as StateEvent & { bytes?: number }).bytes;
+  return {
+    section,
+    seq: row.seq,
+    turn: row.turn,
+    text,
+    bytes,
+    // Journal rows normally carry the raw body byte count. Test/legacy rows may omit it;
+    // keep the projection's byte identity in that case.
+    fullBytes: rawBytes !== undefined && rawBytes > 0 ? rawBytes : bytes,
+    repeatCount,
+    pinned: section === "last_request",
+    query,
+  };
 }
 
 /** impl/06 §1 step 8: keep the MAX_CANDIDATES newest (list is seq ascending). */

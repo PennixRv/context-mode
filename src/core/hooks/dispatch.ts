@@ -221,25 +221,42 @@ async function firstTurnResume(ev: CanonicalHookEvent, row: AdapterRow, project:
 
 // #1394: the value is the boundary of the latest compaction, {"seq": newest journal seq, "source": newest
 // sources id}. Rows and outputs written after it are still in the model's live context, so recall skips them.
+interface CompactBoundary {
+  seq: number;
+  source: number;
+}
+
+function parseCompactBoundary(value: string | null): CompactBoundary | null {
+  if (value === null) return null;
+  try {
+    const v = JSON.parse(value) as unknown;
+    if (typeof v !== "object" || v === null) return null;
+    const { seq, source } = v as { seq?: unknown; source?: unknown };
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
+    if (typeof source !== "number" || !Number.isSafeInteger(source) || source < 0) return null;
+    return { seq, source };
+  } catch {
+    return null;
+  }
+}
+
 function markCompacted(db: DbHandle, sessionId: string): void {
   if (sessionId === "") return;
-  metaSet(db, COMPACTED_META_PREFIX + sessionId, JSON.stringify({ seq: readMaxSeq(db), source: readMaxSourceId(db) }));
+  const key = COMPACTED_META_PREFIX + sessionId;
+  const next = { seq: readMaxSeq(db), source: readMaxSourceId(db) };
+  const previous = parseCompactBoundary(metaGet(db, key));
+  if (previous?.seq === next.seq && previous.source === next.source) return;
+  metaSet(db, key, JSON.stringify(next));
+  // A definite new boundary starts a new compaction generation. Legacy "1" and malformed
+  // metadata have no observable boundary, so the first explicit compact also clears stale seen state.
+  metaSet(db, RECALL_SEEN_META_PREFIX + sessionId, "[]");
+  metaSet(db, RECALL_UNITS_SEEN_META_PREFIX + sessionId, "[]");
 }
 
 // A value from before #1394 ("1") carries no boundary: every row stays a candidate, as before.
 function compactBoundary(value: string): { seq: number; source: number } {
   const all = { seq: Number.MAX_SAFE_INTEGER, source: Number.MAX_SAFE_INTEGER };
-  try {
-    const v = JSON.parse(value) as unknown;
-    if (typeof v !== "object" || v === null) return all;
-    const { seq, source } = v as { seq?: unknown; source?: unknown };
-    return {
-      seq: typeof seq === "number" ? seq : all.seq,
-      source: typeof source === "number" ? source : all.source,
-    };
-  } catch {
-    return all;
-  }
+  return parseCompactBoundary(value) ?? all;
 }
 
 function seenSeqs(value: string | null): number[] {

@@ -24,7 +24,7 @@ function bytesOf(s: string): number {
 /** ADR-0009 §4, DECISIONS-r9 M10. */
 // D-HL-NAMES-1: `prefix` is the host's toolNamePrefix; tool names in the block are the names the host calls.
 function lineOf(c: SectionCandidate, prefix: string): string {
-  return c.bytes > POINTER_MIN ? "#" + c.seq + " (" + c.bytes + " B) " + prefix + "ctx_resume(seq:" + c.seq + ")" : c.text;
+  return c.fullBytes > POINTER_MIN ? "#" + c.seq + " (" + c.bytes + " B) " + prefix + "ctx_resume(seq:" + c.seq + ")" : c.text;
 }
 
 function moreLine(queries: readonly string[], prefix: string): string {

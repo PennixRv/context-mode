@@ -1137,6 +1137,20 @@ describe("PRD-v2 section 10: compaction delivery, recall and decision rows (GP6)
     assert.ok(text !== null && text.includes("#" + pre.seq + " toolerr Bash: "), String(text));
   });
 
+  test("[M7] recall/new-compaction-starts-a-new-generation-and-reinjects-old-state", async () => {
+    const s = sid();
+    await longSession("claude-code", s, "UserPromptSubmit");
+    await handleHook("claude-code", payload(s, { hook_event_name: "SessionStart", source: "compact" }), env);
+    const first = context(await handleHook("claude-code", payload(s, { hook_event_name: "UserPromptSubmit", prompt: ASK_ERROR }), env));
+    assert.ok(first !== null && first.includes("zebraquux migration failed"), String(first));
+
+    await handleHook("claude-code", payload(s, { hook_event_name: "UserPromptSubmit", prompt: "continue the deployment review" }), env);
+    await waitRows("SELECT seq FROM events WHERE session_id = ? AND kind = 'prompt'", [s], 2 * FILLER.length + 2);
+    await handleHook("claude-code", payload(s, { hook_event_name: "SessionStart", source: "compact" }), env);
+    const second = context(await handleHook("claude-code", payload(s, { hook_event_name: "UserPromptSubmit", prompt: ASK_ERROR }), env));
+    assert.ok(second !== null && second.includes("zebraquux migration failed"), String(second));
+  });
+
   test("[M7] recall/compaction-boundary units (#1394): line units of an output after the latest compaction stay out", async () => {
     const s = sid();
     await longSession("claude-code", s, "UserPromptSubmit");

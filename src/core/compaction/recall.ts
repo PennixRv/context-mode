@@ -73,6 +73,19 @@ function textOf(r: JournalRow): string {
   return [r.key ?? "", r.path ?? "", r.body].filter((t) => t !== "").join("\n");
 }
 
+// A newer decision supersedes an older decision with the same structural key for recall.
+// The older row remains in the journal and in ctx_search; only prompt-time reinjection is folded.
+function latestDecisionSeqs(rows: readonly JournalRow[]): Set<number> {
+  const latest = new Map<string, number>();
+  for (const r of rows) {
+    if (r.kind !== "decision") continue;
+    const key = r.key ?? r.body;
+    const seq = latest.get(key);
+    if (seq === undefined || r.seq > seq) latest.set(key, r.seq);
+  }
+  return new Set(latest.values());
+}
+
 /** One whole row: "#seq kind tool: text". The text is never cut (a row that does not fit is skipped). */
 export function recallLine(r: JournalRow): string {
   return "#" + r.seq + " " + r.kind + (r.tool === null ? "" : " " + r.tool) + ": " + textOf(r);
@@ -84,7 +97,14 @@ export function recallLine(r: JournalRow): string {
  */
 export function pickRecall(rows: readonly JournalRow[], prompt: string, seen: ReadonlySet<number>, units: readonly UnitCandidate[] = [], seenUnits: ReadonlySet<string> = new Set()): Recall {
   if (prompt.trim() === "") return NONE;
-  const pool = rows.filter((r) => !seen.has(r.seq) && r.kind !== "cost" && !(r.kind === "prompt" && r.body === prompt) && textOf(r) !== "");
+  const latestDecisions = latestDecisionSeqs(rows);
+  const pool = rows.filter((r) =>
+    !seen.has(r.seq)
+    && r.kind !== "cost"
+    && (r.kind !== "decision" || latestDecisions.has(r.seq))
+    && !(r.kind === "prompt" && r.body === prompt)
+    && textOf(r) !== ""
+  );
   const scores = pool.length === 0 ? [] : rankTexts(pool.map(textOf), prompt, "any");
   const order = pool
     .map((r, i) => ({ r, score: scores[i] as number }))

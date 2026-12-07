@@ -155,7 +155,7 @@ interface CtxSearchInput {
   source?: string;
   offset?: number;                            // relevance mode only
   sort?: "relevance" | "timeline";            // default "relevance", v1 behavior unchanged
-  after?: number;                             // timeline mode only; opaque seq cursor
+  after?: number;                             // timeline mode only; epoch-ms timestamp cursor
 }
 ```
 
