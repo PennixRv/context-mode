@@ -2463,6 +2463,32 @@ describe("PRD-v2 section 10: saving on live payload shapes", () => {
     assert.ok(j.modifiedResult.textResultForLlm.includes("ctx_search("), "the replace names ctx_search for the rest");
   });
 
+  test("C03: copilot-cli replacement preserves a failed command in both payload casings", async (t) => {
+    const { repo, env } = sandbox(t);
+    const child = spawnSync(process.execPath, ["-e", 'process.stdout.write("CAPTURE_FAILURE\\n".repeat(1500)); process.exitCode = 7;'], { encoding: "utf8" });
+    assert.equal(child.status, 7);
+    const text = child.stdout;
+    for (const raw of [
+      { hookEventName: "postToolUse", sessionId: "c03-failure", cwd: repo, toolName: "bash", toolArgs: { command: "exit 7" },
+        toolResult: { resultType: "failure", textResultForLlm: text } },
+      { hook_event_name: "PostToolUseFailure", session_id: "c03-failure-snake", cwd: repo, tool_name: "bash", tool_input: { command: "exit 7" },
+        tool_result: { result_type: "failure", text_result_for_llm: text } },
+    ]) {
+      const out = await handleHook("copilot-cli", raw, env);
+      const result = JSON.parse(out.stdout).modifiedResult;
+      assert.equal(result.resultType, "failure");
+      assert.match(result.textResultForLlm, /CAPTURE_FAILURE|ctx_search/);
+    }
+  });
+
+  test("C03: copilot-cli newline-only output is kept instead of replaced by an empty index", async (t) => {
+    const { repo, env } = sandbox(t);
+    const out = await handleHook("copilot-cli", { hookEventName: "postToolUse", sessionId: "c03-newlines", cwd: repo,
+      toolName: "bash", toolArgs: { command: "printf '\\n'" },
+      toolResult: { resultType: "success", textResultForLlm: "\n".repeat(5000) } }, env);
+    assert.equal(out.stdout, "");
+  });
+
   test("copilot-cli snake_case PostToolUse reads tool_result.text_result_for_llm", () => {
     const ev = copilotDecode({ hook_event_name: "PostToolUse", session_id: "c1", cwd: "/tmp", tool_name: "bash", tool_input: {},
       tool_result: { result_type: "success", text_result_for_llm: "abc" } });

@@ -110,7 +110,7 @@ describe("ADR-0018: contracts (concurrent)", { concurrency: CONC }, () => {
     const EXPECTED = {
       NODE_TOO_OLD: "Context Mode needs Node 24.15.0 or newer; you have 22.1.0. Fix: nvm install 24, or install it from https://nodejs.org.", // #1328
       NO_SQLITE: "node:sqlite failed to load. Fix: run ctx_doctor.",
-      DB_GONE: "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/database-recovery.md; do not start a new index over them.",
+      DB_GONE: "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/architecture/database-recovery.md; do not start a new index over them.",
       NO_PROJECT: "Project source spawn-cwd is missing. Fix: run ctx_doctor.",
       UNKNOWN_FIELD: 'Unknown field "query". Fix: use "queries".',
       TIMEOUT: "Timed out after 600000 ms. Fix: pass background: true.",

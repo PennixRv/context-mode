@@ -47,7 +47,7 @@ const D5_MIN_PAIRS = 3;
 const D5_MAX_PAIRS = 9;
 
 // The terminal doctor prints the same fix (hook-registered): setup trusts our own plugin hooks.
-const D5_CODEX_TRUST_FIX = "context-mode setup --agents codex";
+const D5_CODEX_TRUST_FIX = D5_FIX;
 // D-CODEX-HOME-RUN-1: the native plugin route, when Codex cannot vouch for our hooks in the plugin's home.
 const D5_CODEX_ABSENT_DETAIL = (home: string): string => `codex is not on PATH, so the trust of the context-mode plugin hooks in ${home} is not known`;
 const D5_CODEX_SILENT_DETAIL = (home: string): string => `codex app-server gave no hooks/list answer for ${home} in time, so the context-mode plugin hooks are not known to run`;

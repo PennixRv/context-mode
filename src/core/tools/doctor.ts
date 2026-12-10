@@ -8,7 +8,7 @@ import { z } from "zod/v4";
 import { getAdapter } from "../../adapters/table.ts";
 import {
   D5_LAST_HOOK_ERROR, D5_PAST_HOOK_ERROR, DOCTOR_CHECK_ORDER, DOCTOR_DOCS_LABEL, DOCTOR_DOCS_LINK, DOCTOR_LABEL, OWNER_PID_EXT, OWNERS_DIR_NAME,
-  NATIVE_INSTALL, OMP_LIST_COMMAND, PI_LIST_COMMAND, PROJECTS_DIR_NAME, REPORT_ENV_ENUMS, BUNDLE_SHA, D1_REGISTRY_URL, DOCTOR_GIT_TIMEOUT_MS, REPORT_CAP, REPORT_SOURCE_LABEL,
+  DOCTOR_FIX_UPGRADE, OMP_LIST_COMMAND, PI_LIST_COMMAND, PROJECTS_DIR_NAME, REPORT_ENV_ENUMS, BUNDLE_SHA, D1_REGISTRY_URL, DOCTOR_GIT_TIMEOUT_MS, REPORT_CAP, REPORT_SOURCE_LABEL,
 } from "../contracts/constants.ts";
 import { CtxError } from "../contracts/errors.ts";
 import type {
@@ -175,11 +175,11 @@ export async function doctorReply(ctx: ToolContext, host: DoctorHost): Promise<T
   const runtime = runtimeInfo(host.env, ctx.signal); // #1350: under Bun one PATH node start, beside the checks
   const rows = await runDoctorChecks(ctx, adapter, host); // step 2
   const failed = rows.some((r) => r.status === "FAIL");
-  // ADR-0019 D7: name the CLI command; setup when a row failed (it repairs and verifies), else doctor.
-  // D-R38-PI-CMD-1 (#1312): Pi installs through `pi install` and has no global context-mode CLI; name Pi's own commands.
-  const command = adapter.id === "pi" ? (failed ? NATIVE_INSTALL.pi[0] : PI_LIST_COMMAND)
-    : adapter.id === "omp" ? ompCommand(rows, failed) // D-OMP-DOCTOR-1: OMP's own verbs, no context-mode CLI
-    : `context-mode ${failed ? "setup" : "doctor"} --agents ${adapter.id}`;
+  // Lifecycle owns repairs; passing in-process hosts keep their native read-only list command.
+  const command = failed ? DOCTOR_FIX_UPGRADE
+    : adapter.id === "pi" ? PI_LIST_COMMAND
+    : adapter.id === "omp" ? OMP_LIST_COMMAND
+    : `context-mode doctor --agents ${adapter.id}`;
   const input = { agent: adapter.id, rows, env: reportEnv(host.env), command };
   const envLine = environmentLine(ctx, adapter, host.env, bundleVersion(host.bundleDir), await runtime);
   const table = buildReport(input); // step 3
@@ -208,14 +208,6 @@ export async function doctorReply(ctx: ToolContext, host: DoctorHost): Promise<T
   }
   const text = [envLine, buildReportHead(input), ...docs, ...info, ...notes].join("\n");
   return { text, isError: false, sandboxBytes: bytes };
-}
-
-/** D-OMP-DOCTOR-1: the closing command on OMP. A failed D3 names its OMP verb (install or enable); any other FAIL gets the
- *  install command, which OMP runs as a repair; all clear gets `omp plugin list`. */
-function ompCommand(rows: DoctorRow[], failed: boolean): string {
-  if (!failed) return OMP_LIST_COMMAND;
-  const d3 = rows.find((r) => r.id === "D3" && r.status === "FAIL");
-  return d3?.fixCommand ?? NATIVE_INSTALL.omp[0];
 }
 
 async function handler(_input: CtxDoctorInput, ctx: ToolContext): Promise<ToolReply> {

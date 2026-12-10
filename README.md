@@ -547,16 +547,14 @@ Every number with its reason: [How it works](docs/how-it-works.md). The rules th
 | `ctx_resume` | Returns the plugin's local state block (at most 2,048 B), or one full row by `seq` |
 | `ctx_stats` | Shows how much output stayed out of context |
 | `ctx_doctor` | Checks the install; each check prints PASS or a fix command |
-| `ctx_upgrade` | Installs, upgrades or uninstalls; replaces old contextmode entries |
+| `ctx_upgrade` | Points to Pennix Lifecycle for installation, updates and removal |
 | `ctx_purge` | Clears session event logs (keeps indexed content), one exact source, or all project data |
 
 `ctx_purge({session:"..."})` deletes only that session's event log; indexed content remains searchable. To remove indexed content, use its exact source handle (`source:"s1"`, for example), or explicitly purge the project. A unique stored label remains accepted; duplicate labels, including labels shared by worktrees, require an exact handle. Search and deletion retain that source ID throughout, rather than selecting every row with the same label.
 
-MCP doctor now repairs indexes only inside a verified SQLite transaction. Failed repair or uncertain ownership preserves the database and its WAL/SHM; it no longer swaps whole databases or falls back to an empty index. The native CLI doctor stays read-only. See [Database recovery](docs/database-recovery.md) before attempting offline recovery.
+MCP doctor repairs indexes inside a verified SQLite transaction. Failed repair or uncertain ownership preserves the database and its WAL/SHM. The native CLI doctor stays read-only. See [Database recovery](docs/architecture/database-recovery.md) before attempting offline recovery.
 
-Three more real calls, from the same live run of Context Mode 2.0.0-next.36 on 2026-11-03 ([calls.json](bench/evidence/terminal-calls-2026-11-03/calls.json)).
-
-`ctx_stats`: the agent gets 3,097 B, the first line is the summary.
+Three more real calls, from the same live run of Context Mode 2.0.0-next.36 on 2026-11-03 ([calls.json](bench/evidence/terminal-calls-2026-11-03/calls.json)). `ctx_stats`: the agent gets 3,097 B, the first line is the summary.
 
 ```text
 ⏺ context-mode - ctx_stats (MCP)()
@@ -603,8 +601,7 @@ Commands in the agent: `/ctx-stats` shows the `ctx_stats` result, `/ctx-doctor` 
 - The guard test D-PRIVACY-NET-1 in [tests/0008-enforcement.test.mjs](tests/0008-enforcement.test.mjs) scans the source for HTTP clients, sockets, DNS lookups, git network calls and gh or npm spawns. It flags each new call site, so this table stays true.
 - Doctor and the debug report remove secrets by their structure before they print.
 
-Code from `ctx_execute` runs on your host as your user, with your files, your network and your environment except the preload variables, so keep your agent's own permission prompts on. Here "sandbox" means the output stays in the sandbox and out of the context.
-What the plugin stores, where, and how to delete it: [Privacy](https://contextmode.ai/docs/engine/privacy?utm_source=github&utm_medium=readme&utm_content=privacy).
+Code from `ctx_execute` runs on your host as your user, with your files, your network and your environment except the preload variables, so keep your agent's own permission prompts on. Here "sandbox" means the output stays in the sandbox and out of the context. What the plugin stores, where, and how to delete it: [Privacy](https://contextmode.ai/docs/engine/privacy?utm_source=github&utm_medium=readme&utm_content=privacy).
 
 ## Context Mode Gateway
 

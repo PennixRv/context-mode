@@ -214,7 +214,7 @@ The native CLI uses `setup/engine.ts:inspectInstallation` for disk-only checks, 
 
 **D8 — `context.db`.** Two independent sub-checks, each its own row-worthy state but folded under one `DoctorRow` id `"D8"` with two possible FAIL causes (PRD §13.118/122 keeps them distinct by cause text):
    1. Read `meta.schema_version` (module `store`). If less than the bundle's expected `SCHEMA_VERSION` → FAIL, detail `"stale schema (v<got>, expected v<want>)"`, fix `"run ctx_upgrade"`.
-   2. Run `PRAGMA integrity_check`. A result other than the single row `ok` triggers the restricted transaction repair in step 7. Failure names the offline recovery procedure in `docs/database-recovery.md`; no CLI fix switch is offered.
+   2. Run `PRAGMA integrity_check`. A result other than the single row `ok` triggers the restricted transaction repair in step 7. Failure names the offline recovery procedure in `docs/architecture/database-recovery.md`; no CLI fix switch is offered.
    If both pass → PASS, detail includes source/chunk counts is **not** D8's job (that is D9).
 
 **D9 — index.** Count rows in `sources` and `chunks` for the current `ctx.project.projectKey`. Zero of either → reported, not silently PASS (closes #1014): status `"PASS"` but detail states `"0 sources, 0 chunks indexed"` — empty is a valid state, not a failure, but it must never read as healthy-and-populated.

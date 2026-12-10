@@ -277,7 +277,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       assert.equal(c.ok, false, JSON.stringify(d.agents[0].checks));
       assert.match(c.detail, /1 of 4 context-mode hooks disabled/);
       assert.match(c.detail, /disabledHooks/);
-      assert.match(c.detail, /run: context-mode setup/);
+      assert.match(c.detail, /run: pennix repair context-mode/);
       assert.equal(c.detail.includes("\n"), false);
     });
 
@@ -609,7 +609,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       const d = await runDoctor(opts(s));
       const c = registered(d);
       assert.equal(c.ok, false, "two entries is a FAIL");
-      assert.ok(c.detail.includes("twice") && c.detail.includes("context-mode setup"), c.detail);
+      assert.ok(c.detail.includes("twice") && c.detail.includes("pennix repair context-mode"), c.detail);
       const res = await runSetup({ ...opts(s), runId: "b" });
       assert.equal(res.exitCode, 0, JSON.stringify(res.agents.map((a) => [a.id, a.status, a.reason])));
       assert.deepEqual(plugins(s), ["my-own-plugin", "context-mode@next"], "user entry and native entry kept");
@@ -622,7 +622,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       put(s, { plugin: ["my-own-plugin", stale] });
       const c = registered(await runDoctor(opts(s)));
       assert.equal(c.ok, false, "a missing plugin file never loads");
-      assert.ok(c.detail.includes("missing") && c.detail.includes("context-mode setup"), c.detail);
+      assert.ok(c.detail.includes("missing") && c.detail.includes("pennix repair context-mode"), c.detail);
       const res = await runSetup({ ...opts(s), runId: "c" });
       assert.equal(res.exitCode, 0, JSON.stringify(res.agents.map((a) => [a.id, a.status, a.reason])));
       assert.deepEqual(plugins(s), ["my-own-plugin", own(s)]);
@@ -723,7 +723,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       const d = await runDoctor(opts(s));
       assert.equal(d.agents[0].status, "FAIL", JSON.stringify(d.agents[0]));
       const c = registered(d);
-      assert.ok(c && !c.ok && c.detail.includes("twice") && c.detail.includes("context-mode setup"), JSON.stringify(d.agents[0]));
+      assert.ok(c && !c.ok && c.detail.includes("twice") && c.detail.includes("pennix repair context-mode"), JSON.stringify(d.agents[0]));
     });
 
     test("bare native entry but no MCP entry: the doctor fix line names context-mode setup, not the plugin add the user already ran (#1344)", SKIP_SH_OC, async (t) => {
@@ -838,7 +838,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       assert.equal(d.agents[0].status, "FAIL", JSON.stringify(d.agents[0]));
       const c = registered(d);
       assert.ok(c && !c.ok && c.detail.includes("twice") && c.detail.includes(`remove ${projFile}`), JSON.stringify(c));
-      assert.ok(!c.detail.includes("run: context-mode setup"), "setup cannot fix a project file; it is not ours to edit");
+      assert.ok(!c.detail.includes("run: pennix repair context-mode"), "setup cannot fix a project file; it is not ours to edit");
       assert.equal(d.agents[0].fix, `remove ${projFile}`, "the CLI Fix: line names the project file, not the setup command");
       assert.deepEqual(plugins(s), [own(s)], "doctor writes nothing");
     });

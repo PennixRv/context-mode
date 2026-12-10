@@ -544,7 +544,7 @@ export const REPORT_POINTER = `ctx_search({queries:["FAIL","PASS","UNKNOWN"], so
 export function DOCTOR_FAIL_LINE(host: string, check: string, cause: string, command: string): string {
   return `FAIL ${host}: ${check} — ${cause}. Fix: ${command}`; // ADR-0010 per-host FAIL string, impl/07 §4 step 2
 }
-export const DOCTOR_FIX_UPGRADE = "run ctx_upgrade"; // D1, D3, D4, D8 stale schema
+export const DOCTOR_FIX_UPGRADE = "pennix repair context-mode"; // Lifecycle owns installation repair.
 export const D1_DEV_BUILD_DETAIL = "dev build: source checkout; release builds stamp the sha"; // D-DOCTOR-FIX-1 shorter row; // UNKNOWN: BUNDLE_SHA unset (D-M5-arch-5, D-DOCTOR-ISSUE-1 names the cause)
 export const D1_UPDATE_DETAIL = "update available"; // WARN with the agent's own update command (D-R49-DOCTOR-1339-1; was FAIL in D-M5-arch-5)
 // D-DOCTOR-D1-CAUSE-1: every D1 detail starts with the installed version and the short bundle sha, then names the exact cause.
@@ -601,7 +601,7 @@ export function D7_DETAIL(got: string): string { return `resolved project source
 export const D7_FIX = "restart the agent in the correct directory";
 export function D8_STALE_SCHEMA_DETAIL(got: number, want: number): string { return `stale schema (v${got}, expected v${want})`; }
 export const D8_INTEGRITY_DETAIL = "integrity_check failed";
-export const D8_INTEGRITY_FIX = "stop all writers, back up context.db, -wal and -shm together, and follow docs/database-recovery.md; do not replace the live database";
+export const D8_INTEGRITY_FIX = "stop all writers, back up context.db, -wal and -shm together, and follow docs/architecture/database-recovery.md; do not replace the live database";
 export const D8_HEALED_LOSSLESS_DETAIL = "healed (lossless)";
 export const INTEGRITY_OK = "ok"; // PRAGMA integrity_check single-row pass value
 // D19: context.db missing, its WAL/SHM left. Preserve every file in place for offline recovery.
@@ -727,10 +727,6 @@ export const UNSUPPORTED_HOSTS: readonly UnsupportedHost[] = Object.freeze([
     pluginPaths: [], configDirs: [".config/JetBrains"], binaries: [], source: "v1.0.169:src/adapters/client-map.ts:23-25; detect.ts:213,600" }),
 ]);
 export const SUPPORTED_AGENTS_DOCS_URL = "https://github.com/mksglu/context-mode/blob/main/docs/install/README.md";
-export const D3_ROOT_FIX_JOIN = " or ";
-export function D3_ROOT_FIX(installs: readonly { key: string; scope: string }[]): string {
-  return `remove the extra install: ${installs.map((i) => `claude plugin uninstall ${i.key} --scope ${i.scope}`).join(D3_ROOT_FIX_JOIN)}`;
-}
 // doctor-config.ts D3 hook entries (DEVIATIONS D-M5-D2-1..3): where each agent's own hook entries live and their
 // shape (impl/10 §1.5 table, build/manifests.ts HOOK_SHAPES). root: "plugin" = resolvePluginRoot, "home" = $HOME,
 // "project" = the repo worktree. null = in-process agent, no hook file.
@@ -791,7 +787,7 @@ export function D5_SLOW_START_DETAIL(ms: number, bare: number, bound: number): s
 export const D5_IN_PROCESS_DETAIL = "native shape ok; hooks run inside the host process, so a tool call pays no node start";
 // D-1323-CODEX-STOP-1 (#1323): the Codex Stop probe (rust-v0.166.0 stop.command.input) failed or wrote a hook-errors.log line.
 export const D5_STOP_DETAIL = "Codex Stop event: the hook did not give an empty or Codex Stop reply, or it logged a hook error";
-export const D5_FIX = "run ctx_upgrade"; // a broken hook entry is a broken install
+export const D5_FIX = DOCTOR_FIX_UPGRADE; // a broken hook entry is a broken install
 // doctor-db.ts: D8 checks, D9 counts, D10 mode (impl/07 §5).
 export const PRAGMA_INTEGRITY_CHECK = "PRAGMA integrity_check";
 export function D10_DETAIL(mode: string): string { return `enforcement mode: ${mode}`; }
@@ -1049,7 +1045,6 @@ export function DOCTOR_DOCS_LINK(check: string): string {
   return `${DOCTOR_DOCS_URL}?utm_source=ctx_doctor&utm_medium=doctor&utm_content=${check}#${DOCTOR_DOCS_ANCHOR}`;
 }
 export const DOCTOR_DOCS_LABEL = "Docs: ";
-export function D3_NO_SETUP_FIX(agent: string): string { return `context-mode setup --agents ${agent}`; } // MCP entry and hooks both absent
 export function D5_FIXTURE_FILE_ABSENT(file: string): string { return `hook fixture ${file} is absent: the round trip needs it`; }
 export function D5_FIXTURE_PARSE(file: string, cause: string): string { return `the hook fixture file ${file} failed to parse: ${cause}`; }
 export function D5_FIXTURE_AGENT_ABSENT(file: string, keys: readonly string[]): string { return `the hook fixture file ${file} records payloads for ${keys.join(", ") || "zero agents"} only`; }

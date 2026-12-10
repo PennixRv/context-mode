@@ -135,7 +135,7 @@ export type ErrorCode =
 |---|---|---|
 | `NODE_TOO_OLD` | `Context Mode needs Node 24.15.0 or newer; you have <v>. Fix: nvm install 24, or install it from https://nodejs.org.` | S-NODE, PRD §4 |
 | `NO_SQLITE` | `node:sqlite failed to load. Fix: run ctx_doctor.` | PRD §13, 5.1 step 2 |
-| `DB_GONE` | `context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/database-recovery.md; do not start a new index over them.` | ADR-0002 §3 |
+| `DB_GONE` | `context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/architecture/database-recovery.md; do not start a new index over them.` | ADR-0002 §3 |
 | `NO_PROJECT` | `Project source <kind> is missing. Fix: run ctx_doctor.` | PRD §5, ADR-0007 d4 |
 | `UNKNOWN_FIELD` | `Unknown field "<f>". Fix: use "queries".` | Q19 |
 | `TIMEOUT` | `Timed out after <ms> ms. Fix: pass background: true.` | Q8, S-TIMEOUT |

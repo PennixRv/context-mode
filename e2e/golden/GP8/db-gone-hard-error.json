@@ -3,7 +3,7 @@
     "content": [
       {
         "type": "text",
-        "text": "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/database-recovery.md; do not start a new index over them."
+        "text": "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/architecture/database-recovery.md; do not start a new index over them."
       }
     ],
     "isError": true

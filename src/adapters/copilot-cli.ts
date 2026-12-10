@@ -144,6 +144,6 @@ export function encode(ev: CanonicalHookEvent, d: Decision, _extra?: string): Ho
     case "replace":
       // D-HA-COPILOT-REPLACE-1: postToolUse output modifiedResult replaces the tool result (copilot SDK types.d.ts).
       if (ev.event !== "PostToolUse") return EMPTY;
-      return { stdout: JSON.stringify({ modifiedResult: { resultType: RESULT_SUCCESS, textResultForLlm: d.output } }), exitCode: 0 };
+      return { stdout: JSON.stringify({ modifiedResult: { resultType: ev.result?.isError === true ? "failure" : RESULT_SUCCESS, textResultForLlm: d.output } }), exitCode: 0 };
   }
 }

@@ -6,13 +6,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
-  AGENT_ARG, AGENT_HOME_DIR, COPILOT_MCP_CONFIG_FILE, D3_NO_SETUP_FIX, NATIVE_INSTALL, V1_REASON, D3_ROOT_DETAIL, D3_ROOT_FIX, MCP_ARGS_FIELD, MCP_COMMAND_FIELD, PLUGIN_CACHE_DIR_NAME, SERVER_ENTRY_FILE, SERVER_KEY, CODEX_FEATURES_HOOKS_KEY, CONFIG_TOML_FILE, D3_DETAIL, D3_PARTS, D4_REASON_JOIN,
+  AGENT_ARG, AGENT_HOME_DIR, COPILOT_MCP_CONFIG_FILE, V1_REASON, D3_ROOT_DETAIL, MCP_ARGS_FIELD, MCP_COMMAND_FIELD, PLUGIN_CACHE_DIR_NAME, SERVER_ENTRY_FILE, SERVER_KEY, CODEX_FEATURES_HOOKS_KEY, CONFIG_TOML_FILE, D3_DETAIL, D3_PARTS, D4_REASON_JOIN,
   D5B_DETAIL, D5B_FIX, DOCTOR_FIX_UPGRADE, DOCTOR_LABEL, DOCTOR_PASS_DETAIL, HOOK_COMMAND_FIELD, HOOK_COMMAND_SEP,
   HOOK_ENTRY_FILE, HOOK_SCRIPT_SEPS, HOOK_GROUP_HOOKS_FIELD, HOOKS_JSON_FILE, HOOK_HOST_FILE, HOOK_MATCHER_FIELD, HOST_CONFIG_DIR_NAME, HOST_NODE_COMMAND, EXE_SUFFIX,
   HOOKS_KEY, MCP_ANY_MATCH, POST_TOOL_USE, KIRO_ACTION_FIELD, KIRO_TOOL_MATCHERS, KIRO_TRIGGER_FIELD, MATCHER_ALT, MATCHER_ANY, MATCHER_CLOSE, MATCHER_OPEN,
   OPENCODE_BASE_CONFIG_FILE, OPENCODE_CONFIG_FILES, OPENCODE_GIT_SPEC, OPENCODE_NPM_SPEC_PREFIX, OPENCODE_MCP_COMMAND_FIELD, OPENCODE_PACKAGE_FIELD, OPENCODE_PLUGIN_KEY, OPENCODE_PLUGIN_PATH, OPENCODE_PLUGINS_KEY, OWN_MCP_ENTRY, OWN_TOOL_PREFIX, REGEX_ESCAPE,
   REGEX_SPECIAL_CHARS, SETTINGS_FILE, SHELL_QUOTE, TOOL_HOOK_EVENTS, V1_PATH_SEPS, VSCODE_CLAUDE_HOOKS_SETTING,
-  VSCODE_DIR_NAME, VSCODE_SETTINGS_FILE, OMP_CONTENT_INFO, OMP_ENABLE_COMMAND, OMP_FLOOR_INFO, OMP_IMPORT_INFO, OMP_MIN_VERSION, OMP_PRINT_MODE_INFO,
+  VSCODE_DIR_NAME, VSCODE_SETTINGS_FILE, OMP_CONTENT_INFO, OMP_FLOOR_INFO, OMP_IMPORT_INFO, OMP_MIN_VERSION, OMP_PRINT_MODE_INFO,
   OMP_SCRIPTS_INFO, PI_PACKAGE_JSON_FILE,
 } from "../contracts/constants.ts";
 import type { AdapterRow, AgentId, DoctorRow } from "../contracts/types.ts";
@@ -410,36 +410,33 @@ function hookParts(row: AdapterRow, home: string, env: NodeJS.ProcessEnv, worktr
   return [...(hooksBad ? [PART_HOOKS] : []), ...(timeoutBad ? [PART_TIMEOUT] : [])];
 }
 
-/** D3 — host config. FAIL names which of the 3 parts is wrong; fix setup for the MCP entry, else "run ctx_upgrade". Pi also names the
+/** D3 — host config. FAIL names which part is wrong and routes repair to Lifecycle. Pi also names the
  *  settings file it read (PI_CODING_AGENT_DIR, else ~/.pi/agent), never a legacy path (#1168 #1266, D-M7-G2-1). */
 export function checkHostConfig(row: AdapterRow, env: NodeJS.ProcessEnv, worktree: string): DoctorRow {
   const home = homeDirOf(env);
   if (home === null) return fail("D3", D3_DETAIL(D3_PARTS), DOCTOR_FIX_UPGRADE);
   if (row.installMode === "marketplace") { // D-DOC-D3-SCOPE-1: no install to judge is its own finding, not wrong entries
     const choice = marketplaceChoice(env, worktree);
-    if ("installs" in choice) return fail("D3", D3_ROOT_DETAIL(choice.installs.map((r) => r.installPath)), D3_ROOT_FIX(choice.installs));
+    if ("installs" in choice) return fail("D3", D3_ROOT_DETAIL(choice.installs.map((r) => r.installPath)), DOCTOR_FIX_UPGRADE);
   }
   if (row.id === "pi") return checkPiInstall(env, home, worktree);
   if (row.id === "omp") return checkOmpInstall(home);
   const parts: D3Part[] = [...(mcpWrong(row, home, env, worktree) ? [PART_MCP] : []), ...hookParts(row, home, env, worktree)];
   if (parts.length === 0) return pass("D3");
   const detail = D3_DETAIL(parts);
-  // D-D3-SETUP-FIX-1: a wrong or absent MCP entry is fixed by setup (it writes the entry and the hooks), the same command
-  // as the closing "Run in a terminal" line. Hook entries or timeout alone keep ctx_upgrade.
-  const fix = parts.includes(PART_MCP) ? D3_NO_SETUP_FIX(row.id) : DOCTOR_FIX_UPGRADE;
-  return fail("D3", detail, fix);
+  return fail("D3", detail, DOCTOR_FIX_UPGRADE);
 }
 
 // D-R38-PI-D3-1 (host audit pi-1, #1312): Pi has no MCP entry and no hook file; the install is a packages[] entry in
-// any form `pi install` writes. PASS names the file read; FAIL names the user file and Pi's own install command.
+// any form `pi install` writes. PASS names the file read; FAIL names the user file and Lifecycle repair.
 function checkPiInstall(env: NodeJS.ProcessEnv, home: string, worktree: string): DoctorRow {
   const found = piInstalledIn(env, home, ownBundleDir(), worktree);
   if (found !== undefined) return { ...pass("D3"), detail: found };
-  return fail("D3", D3_DETAIL([PART_MCP]) + D4_REASON_JOIN + join(piAgentDirOf(env, home), SETTINGS_FILE), NATIVE_INSTALL.pi[0]);
+  return fail("D3", D3_DETAIL([PART_MCP]) + D4_REASON_JOIN + join(piAgentDirOf(env, home), SETTINGS_FILE), DOCTOR_FIX_UPGRADE);
 }
 
 // ADR-0026 decision 7 (D-OMP-DOCTOR-1): OMP records its plugins in ~/.omp/plugins/omp-plugins.lock.json and installs them
-// as dependencies of ~/.omp/plugins/package.json; context-mode must be in both and enabled. Fix lines are OMP's own verbs.
+// as dependencies of ~/.omp/plugins/package.json; context-mode must be in both and enabled. Lifecycle owns repair.
 const OMP_PLUGINS_DIR = "plugins";
 const OMP_LOCK_FILE = "omp-plugins.lock.json";
 function readJson(file: string): Record<string, unknown> | undefined {
@@ -457,10 +454,10 @@ function checkOmpInstall(home: string): DoctorRow {
   const lock = join(dir, OMP_LOCK_FILE);
   const pkg = join(dir, PI_PACKAGE_JSON_FILE);
   const entry = ownEntry(readJson(lock), "plugins");
-  const missing = (file: string): DoctorRow => fail("D3", D3_DETAIL([PART_MCP]) + D4_REASON_JOIN + file, NATIVE_INSTALL.omp[0]);
+  const missing = (file: string): DoctorRow => fail("D3", D3_DETAIL([PART_MCP]) + D4_REASON_JOIN + file, DOCTOR_FIX_UPGRADE);
   if (typeof entry !== "object" || entry === null) return missing(lock);
   if (ownEntry(readJson(pkg), "dependencies") === undefined) return missing(pkg);
-  if ((entry as { enabled?: unknown }).enabled !== true) return fail("D3", D3_DETAIL([PART_MCP]) + D4_REASON_JOIN + lock, OMP_ENABLE_COMMAND);
+  if ((entry as { enabled?: unknown }).enabled !== true) return fail("D3", D3_DETAIL([PART_MCP]) + D4_REASON_JOIN + lock, DOCTOR_FIX_UPGRADE);
   return { ...pass("D3"), detail: lock };
 }
 

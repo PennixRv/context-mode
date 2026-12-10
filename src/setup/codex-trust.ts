@@ -248,7 +248,7 @@ export function pluginTrustEntries(hooks: PluginHook[], doc?: unknown): [readonl
 /** The plugin id Codex gives our package (`codex plugin add context-mode@context-mode`). */
 export const CODEX_PLUGIN_ID = `${SERVER_KEY}@${SERVER_KEY}`;
 /** The one-line fix both doctors print when Codex lists our plugin hooks untrusted. */
-export const CODEX_UNTRUSTED_FIX = "run: context-mode setup";
+export const CODEX_UNTRUSTED_FIX = "run: pennix repair context-mode";
 
 /** D-NI-CODEX-TRUST-3: the one trust check for the terminal doctor (hook-registered) and ctx_doctor (D5). Undefined when
  *  every own plugin hook is trusted, or Codex listed none (setup route: hooks.json, checked elsewhere). */

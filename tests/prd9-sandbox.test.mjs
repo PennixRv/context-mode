@@ -204,6 +204,20 @@ describe("PRD-v2 section 9: ctx_execute", { concurrency: CONC }, () => {
     }
   });
 
+  test("C03: intent on empty or newline-only output gives a factual summary without an empty source pointer", async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "cm-ex-empty-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const ctx = ctxFor(root);
+    for (const count of [0, 5000]) {
+      const reply = await ctxExecute.handler({ language: "javascript", code: `process.stdout.write("\\n".repeat(${count}))`, intent: "missing" }, ctx);
+      assert.equal(reply.isError, false);
+      assert.match(reply.text, new RegExp(`^exit 0 · ${count} B`));
+      assert.match(reply.text, /No searchable output/);
+      assert.doesNotMatch(reply.text, /ctx_search/);
+      assert.equal(existsSync(ctx.project.dbPath), false);
+    }
+  });
+
   test("ctx_execute runs language:shell and returns stdout (D-EXEC-BARE-1: no head line on exit 0 with the whole output)", async () => {
     const root = mkdtempSync(join(tmpdir(), "cm-ex-"));
     try {

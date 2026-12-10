@@ -4,7 +4,7 @@
 import { after, before, describe, test } from "node:test";
 import { CONC } from "./_lib/concurrency.mjs";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync, chmodSync, readdirSync, renameSync, symlinkSync, unlinkSync, readlinkSync, cpSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync, chmodSync, readdirSync, renameSync, symlinkSync, unlinkSync, readlinkSync, cpSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -131,7 +131,7 @@ describe("ADR-0010 doctor D3, D4, D5b: host config, double fire, v1 leftovers", 
     const d3 = checkHostConfig(row, { HOME: home, USERPROFILE: home }, home);
     assert.equal(d3.status, "FAIL");
     assert.equal(d3.detail, "wrong: hook entries");
-    assert.equal(d3.fixCommand, "run ctx_upgrade");
+    assert.equal(d3.fixCommand, "pennix repair context-mode");
   });
 
   // D-C166-NATIVE-CWD-1 (tester report, Codex 0.166.0-alpha.5.1): the native route (`codex plugin add context-mode@context-mode`)
@@ -249,7 +249,7 @@ describe("ADR-0010 doctor D3, D4, D5b: host config, double fire, v1 leftovers", 
     assert.equal(d4.id, "D4");
     assert.equal(d4.status, "WARN", "D-D4-WARN-1 (#1304): a 1.x leftover is WARN, not FAIL");
     assert.ok(d4.detail.split("; ").length >= 2, d4.detail);
-    assert.equal(d4.fixCommand, "run ctx_upgrade");
+    assert.equal(d4.fixCommand, "pennix repair context-mode");
   });
 
   test("[M5] doctor-config/D5b-double-fire-detected", (t) => {
@@ -334,7 +334,7 @@ describe("ADR-0010 doctor D3, D4, D5b: host config, double fire, v1 leftovers", 
     assert.equal(d3.status, "FAIL");
     assert.ok(d3.detail.startsWith("wrong: MCP entry"), d3.detail);
     assert.ok(d3.detail.includes(path.join(custom, "settings.json")), d3.detail);
-    assert.equal(d3.fixCommand, "pi install npm:context-mode"); // D-R38-PI-D3-1: Pi's own install command
+    assert.equal(d3.fixCommand, "pennix repair context-mode"); // D-R38-PI-D3-1: Pi's own install command
   });
 
   test("[D-N6-CODEX-DIRECT-1] doctor-config/D3 names the MCP entry when the codex entry lacks omit_tools_from deferred", (t) => {
@@ -714,21 +714,16 @@ describe("ADR-0010 doctor on every unsupported host: one clear line, no false FA
   });
 });
 
-describe("ADR-0010 doctor D3 fix: setup fixes a wrong or missing MCP entry (D-D3-SETUP-FIX-1)", { concurrency: CONC }, () => {
-  // Tester, next.34 (Windows, OpenCode, empty profile): "FAIL opencode: D3 — wrong: MCP entry. Fix: run ctx_upgrade" while the
-  // closing line says "Run in a terminal: context-mode setup --agents opencode". One rule: an MCP part in D3 -> the setup command.
+describe("ADR-0010 doctor D3 fix: Lifecycle owns repair of a wrong or missing MCP entry", { concurrency: CONC }, () => {
+  // C03: every host keeps its actual config diagnosis and uses the managed installation owner.
   for (const row of ADAPTERS) {
-    test(`[M5] doctor-config/D3-${row.id}-empty-home-fix-is-the-setup-command`, (t) => {
+    test(`[M5] doctor-config/D3-${row.id}-empty-home-fix-names-Lifecycle`, (t) => {
       const home = mkdtempSync(path.join(tmpdir(), "cm-d3-fix-"));
       t.after(() => rmTempDir(home));
       const env = { HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), XDG_CONFIG_HOME: path.join(home, ".config") };
       const d3 = checkHostConfig(row, env, home);
       assert.equal(d3.status, "FAIL", row.id);
-      // D-R38-PI-D3-1: Pi's fix is its own install command (owner rule: each agent's native install).
-      if (row.id === "pi") assert.equal(d3.fixCommand, "pi install npm:context-mode", d3.detail);
-      else if (row.id === "omp") assert.equal(d3.fixCommand, "omp plugin install context-mode", d3.detail); // ADR-0026 T28
-      else if (d3.detail.includes("MCP entry")) assert.equal(d3.fixCommand, `context-mode setup --agents ${row.id}`, row.id + ": " + d3.detail);
-      else assert.ok(d3.fixCommand === "run ctx_upgrade" || d3.fixCommand.startsWith("context-mode setup"), row.id + ": " + d3.fixCommand);
+      assert.equal(d3.fixCommand, "pennix repair context-mode", row.id + ": " + d3.detail);
     });
   }
 });
@@ -797,7 +792,7 @@ describe("ADR-0010 doctor D8, D9: database and index checks", { concurrency: CON
     const r = await checkDb(p);
     assert.equal(r.row.status, "FAIL");
     assert.equal(r.row.detail, `stale schema (v${SCHEMA_VERSION - 1}, expected v${SCHEMA_VERSION})`);
-    assert.equal(r.row.fixCommand, "run ctx_upgrade");
+    assert.equal(r.row.fixCommand, "pennix repair context-mode");
     assert.equal(r.schemaStale, true);
     assert.equal(r.integrityFailed, false);
   });
@@ -980,7 +975,7 @@ describe("ADR-0010 doctor D1, D2, D6, D7: version, node, mcp, mode, project", { 
 
   test("[M5] doctor-env/D1-npm-newer-is-WARN-with-both-versions", { skip: !posix }, async (t) => {
     const row = await run(fakeGit(t, tagsGit([`v${VER}`])), SHA_A, { registryUrl: await registry(t, 200, { latest: "1.0.169", next: "2.0.0-next.29" }) });
-    assert.deepEqual(row, { id: "D1", label: "version", status: "WARN", detail: `${HEAD}update available, next on npm is 2.0.0-next.29`, fixCommand: "run ctx_upgrade" });
+    assert.deepEqual(row, { id: "D1", label: "version", status: "WARN", detail: `${HEAD}update available, next on npm is 2.0.0-next.29`, fixCommand: "pennix repair context-mode" });
   });
 
   test("[M5] doctor-env/D1-npm-down-git-tags-higher-next-is-WARN-numeric-compare", { skip: !posix }, async (t) => {
@@ -989,7 +984,7 @@ describe("ADR-0010 doctor D1, D2, D6, D7: version, node, mcp, mode, project", { 
     const row = await run(env, SHA_A, { version: ver, registryUrl: await registry(t, 503, {}) });
     assert.deepEqual(row, {
       id: "D1", label: "version", status: "WARN",
-      detail: `${ver} (aaaaaaa): update available, next on GitHub tags is 2.0.0-next.10; npm registry answered HTTP 503`, fixCommand: "run ctx_upgrade",
+      detail: `${ver} (aaaaaaa): update available, next on GitHub tags is 2.0.0-next.10; npm registry answered HTTP 503`, fixCommand: "pennix repair context-mode",
     });
   });
 
@@ -1171,7 +1166,7 @@ describe("ADR-0010 doctor D1, D2, D6, D7: version, node, mcp, mode, project", { 
     const row = await run(noGit(t), SHA_A, { registryUrl: url });
     assert.deepEqual(row, {
       id: "D1", label: "version", status: "WARN",
-      detail: `${HEAD}update available, next on npm is 2.0.0-next.29`, fixCommand: "run ctx_upgrade",
+      detail: `${HEAD}update available, next on npm is 2.0.0-next.29`, fixCommand: "pennix repair context-mode",
     });
   });
 
@@ -1695,11 +1690,11 @@ describe("ADR-0010 doctor D5: hook round trip", { concurrency: CONC }, () => {
   }
 
   for (const [format, composite] of [["0.156.1 hash", false], ["0.166 hash", true]]) {
-    test(`[D-NI-CODEX-TRUST-3] D5 native codex plugin, hooks untrusted (${format}): FAIL, same detail as the terminal doctor, fix names context-mode setup`, SKIP_SH, async (t) => {
+    test(`[D-NI-CODEX-TRUST-3] D5 native codex plugin, hooks untrusted (${format}): FAIL, same detail as the terminal doctor, fix names Lifecycle`, SKIP_SH, async (t) => {
       const r = await checkHookRoundTrip(nativeCodex(t, { composite }));
       assert.equal(r.status, "FAIL", JSON.stringify(r));
-      assert.equal(r.detail, "codex lists 4 of 4 context-mode plugin hooks untrusted, so they do not run; run: context-mode setup");
-      assert.equal(r.fixCommand, "context-mode setup --agents codex");
+      assert.equal(r.detail, "codex lists 4 of 4 context-mode plugin hooks untrusted, so they do not run; run: pennix repair context-mode");
+      assert.equal(r.fixCommand, "pennix repair context-mode");
     });
 
     test(`[D-NI-CODEX-TRUST-3] D5 native codex plugin, hooks trusted (${format}): PASS`, SKIP_SH, async (t) => {
@@ -2460,8 +2455,8 @@ describe("ADR-0010 ctx_doctor tool: all checks and order", { concurrency: CONC }
     const rows = await codexRunHome(t).run();
     const d5 = rowOf(rows, "D5");
     assert.equal(d5.status, "FAIL", JSON.stringify(d5));
-    assert.equal(d5.detail, "codex lists 4 of 4 context-mode plugin hooks untrusted, so they do not run; run: context-mode setup");
-    assert.equal(d5.fixCommand, "context-mode setup --agents codex");
+    assert.equal(d5.detail, "codex lists 4 of 4 context-mode plugin hooks untrusted, so they do not run; run: pennix repair context-mode");
+    assert.equal(d5.fixCommand, "pennix repair context-mode");
   });
 
   test("[D-CODEX-HOME-RUN-1] D5 native plugin in <test-home>/.codex, HOME and CODEX_HOME unset, hooks trusted: PASS", RUN_SKIP, async (t) => {
@@ -2480,19 +2475,19 @@ describe("ADR-0010 ctx_doctor tool: all checks and order", { concurrency: CONC }
     const d5 = rowOf(await s.run(), "D5");
     assert.equal(d5.status, "FAIL", JSON.stringify(d5));
     assert.ok(d5.detail.includes(s.codexDir), d5.detail);
-    assert.equal(d5.fixCommand, "context-mode setup --agents codex");
+    assert.equal(d5.fixCommand, "pennix repair context-mode");
   });
 
   test("[D-CODEX-HOME-RUN-1] D5 native plugin: Codex gives no answer: FAIL, never PASS", RUN_SKIP, async (t) => {
     const d5 = rowOf(await codexRunHome(t, { toml: trustedToml(), env: { FAKE_SILENT: "1" } }).run(), "D5");
     assert.equal(d5.status, "FAIL", JSON.stringify(d5));
-    assert.equal(d5.fixCommand, "context-mode setup --agents codex");
+    assert.equal(d5.fixCommand, "pennix repair context-mode");
   });
 
   test("[D-CODEX-HOME-RUN-1] D5 native plugin: no codex on PATH: UNKNOWN with the setup fix, never PASS", RUN_SKIP, async (t) => {
     const d5 = rowOf(await codexRunHome(t, { toml: trustedToml(), env: { PATH: tmp(t) } }).run(), "D5");
     assert.equal(d5.status, "UNKNOWN", JSON.stringify(d5));
-    assert.equal(d5.fixCommand, "context-mode setup --agents codex");
+    assert.equal(d5.fixCommand, "pennix repair context-mode");
   });
 
   test("[D-CODEX-HOME-RUN-1] D5 native plugin switched off in config.toml: Codex lists none of our hooks: FAIL", RUN_SKIP, async (t) => {
@@ -2525,12 +2520,12 @@ describe("ADR-0010 ctx_doctor tool: all checks and order", { concurrency: CONC }
     assert.equal(ctxDoctor.schema.safeParse({ x: 1 }).success, false, "unknown key rejected");
   });
 
-  test("[M7] doctor/cli-command: the ctx_doctor report prints the exact context-mode command to run (ADR-0019 D7)", async (t) => {
+  test("[M7] doctor/cli-command: the ctx_doctor report directs installation repair to Lifecycle", async (t) => {
     const home = tmp(t);
     const { doctorReply } = await import("../src/core/tools/doctor.ts");
     const reply = await doctorReply(ctxFor(home, "codex"), { env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? "" }, bundleDir: path.join(home, "no-bundle"), piCwd: undefined });
-    assert.match(reply.text, /^Run in a terminal: context-mode (doctor|setup) --agents codex$/m);
-    if (reply.text.includes("| FAIL |")) assert.match(reply.text, /context-mode setup --agents codex/);
+    assert.match(reply.text, /^Run in a terminal: pennix repair context-mode$/m);
+    assert.doesNotMatch(reply.text, /context-mode setup --agents codex/);
     assert.ok(Buffer.byteLength(reply.text, "utf8") <= 4096, "report stays within REPORT_CAP");
   });
 });
@@ -2825,12 +2820,12 @@ describe("ADR-0010 ctx_doctor agent issue path (D-DOCTOR-ISSUE-1)", { concurrenc
     assert.deepEqual(d4, { id: "D4", label: C.DOCTOR_LABEL.D4, status: "PASS", detail: C.V1_REASON.tmpFile });
   });
 
-  test("[M5] doctor-issue/D3-agent-with-no-setup-names-the-setup-command", (t) => {
+  test("[M5] doctor-issue/D3-agent-with-no-setup-names-Lifecycle", (t) => {
     const h = home(t);
     const d3 = checkHostConfig(getAdapter("codex"), { HOME: h, USERPROFILE: h }, h);
     assert.equal(d3.status, "FAIL");
     assert.equal(d3.detail, "wrong: MCP entry, hook entries");
-    assert.equal(d3.fixCommand, "context-mode setup --agents codex");
+    assert.equal(d3.fixCommand, "pennix repair context-mode");
   });
 
   // #1350 (emngny): under OpenCode 2 the line said "Node v26.3.0" (Bun 1.4.4's node-compat version). Under Bun the line
@@ -2892,13 +2887,13 @@ describe("ADR-0010 ctx_doctor agent issue path (D-DOCTOR-ISSUE-1)", { concurrenc
     const ctx = ctxOf(h);
     // Seed what a maintainer asks for first: a hook error, journal rows, an agent config with a secret.
     mkdirSync(path.join(h, ".context-mode"), { recursive: true });
-    writeFileSync(path.join(h, ".context-mode", "hook-errors.log"), JSON.stringify({ ts: "2026-11-03T01:02:03.000Z", agent: "claude-code", stage: "project", label: "SEEDLABEL", message: "m", stack: `at ${h}/x.js` }) + "\n");
+    writeFileSync(path.join(h, ".context-mode", "hook-errors.log"), JSON.stringify({ ts: "2026-11-03T01:02:03.000Z", agent: "claude-code", stage: "project", label: "SEEDLABEL", message: "PRIVATE_HOOK_MESSAGE", stack: `at ${h}/x.js` }) + "\n");
     const db = await openDb(ctx.project);
     db.raw.prepare("INSERT INTO events(session_id, worktree, agent, kind, tool, ok, exit_code, bytes, body, turn, created_at, accessed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
       .run("s1", h, "claude-code", "cmd", "Bash", 0, 2, 1234, "SECRETBODY", 1, Date.now(), Date.now());
     closeDb(db);
     mkdirSync(path.join(h, ".claude"), { recursive: true });
-    writeFileSync(path.join(h, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "context-mode@context-mode": true }, env: { GITHUB_TOKEN: "ghp_seedsecret" } }, null, 2));
+    writeFileSync(path.join(h, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "context-mode@context-mode": true }, arbitrary: "PRIVATE_CONFIG_VALUE", env: { GITHUB_TOKEN: "ghp_seedsecret" } }));
     const { doctorReply } = await import("../src/core/tools/doctor.ts");
     const reply = await doctorReply(ctx, hostOf(h, { CODEX_HOME: path.join(h, "codex-home") }));
     const lines = reply.text.split("\n");
@@ -2908,7 +2903,7 @@ describe("ADR-0010 ctx_doctor agent issue path (D-DOCTOR-ISSUE-1)", { concurrenc
     for (const part of [`${process.platform}-${process.arch}`, process.version, "claude-code 9.9.9", "/bin/sh"]) assert.ok((lines[0] + lines[1]).includes(part), part);
     assert.equal(lines[2], C.REPORT_HEADER);
     // 3 + 5. D3 names setup; D-DOCTOR-FIX-1: the docs link with UTM shows once, under the table, and in no row.
-    assert.ok(reply.text.includes("Fix: context-mode setup --agents claude-code"));
+    assert.ok(reply.text.includes("Fix: pennix repair context-mode"));
     assert.ok(!lines.some((l) => l.startsWith("| ") && l.includes("contextmode.ai")), "rows hold no docs link");
     const docs = lines.filter((l) => l.startsWith("Docs: "));
     assert.equal(docs.length, 1, reply.text);
@@ -2935,21 +2930,39 @@ describe("ADR-0010 ctx_doctor agent issue path (D-DOCTOR-ISSUE-1)", { concurrenc
       assert.ok(i > at, "heading missing or out of order: " + head);
       at = i;
     }
-    for (const need of ["SEEDLABEL", "2026-11-03T01:02:03.000Z", "| kind | tool | bytes | ok | exit_code | created_at |", "| cmd | Bash | 1234 | 0 | 2 |",
-      "~/.claude/settings.json", "context-mode@context-mode", "CODEX_HOME=~/codex-home", "CLAUDE_CONFIG_DIR", "PATH holds node:", "git version",
-      "Install route:", "claude plugin marketplace add mksglu/context-mode", "Prompt or command:", "Expected:", "Actual:", "mktemp -d", "Reproduced:", C.REPORT_HEADER]) {
+    for (const need of ["SEEDLABEL", "2026-11-03T01:02:03.000Z", "not collected", "pennix-component-lifecycle",
+      "Prompt or command:", "Expected:", "Actual:", "Reproduced:", C.REPORT_HEADER]) {
       assert.ok(body.includes(need), "report must hold: " + need);
     }
-    for (const leak of ["SECRETBODY", "ghp_seedsecret", h]) assert.ok(!body.includes(leak), "report leaks: " + leak);
+    for (const leak of ["SECRETBODY", "ghp_seedsecret", "PRIVATE_CONFIG_VALUE", "PRIVATE_HOOK_MESSAGE",
+      "| cmd | Bash |", "CODEX_HOME=", "PATH holds", h]) assert.ok(!body.includes(leak), "report leaks: " + leak);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+      assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
+    }
     // The report is a valid issue body for the intake check.
     const intake = await import("../.github/scripts/issue-intake.mjs");
-    // D-INTAKE-SCORE-1: the bot finds the doctor table and the env facts; a source checkout prints no version number.
+    // Minimal diagnostics keep the table and runtime facts; raw output needs separate review.
     const sc = intake.score(body);
-    for (const k of ["report", "agent", "os", "node", "output"]) assert.ok(sc.have[k], k + " " + JSON.stringify(sc));
+    for (const k of ["report", "agent", "os", "node"]) assert.ok(sc.have[k], k + " " + JSON.stringify(sc));
+    assert.equal(sc.have.output, false, "default diagnostics do not collect raw output for an issue");
     // D-INTAKE-SCORE-1: the last note line links the agent's filing rules.
     assert.ok(lines.includes(C.DOCTOR_RULES_LINE + C.ISSUE_GUIDE_URL), reply.text);
     // D-DOCTOR-FIX-1: the whole reply pasted into an issue reads clean too (two env lines, docs line, wrapped gh lines).
     assert.deepEqual(intake.reportKeys(lines).bad, []);
+  });
+
+  test("C03: diagnostic reports refuse a linked report directory", { skip: process.platform === "win32" && "symlink privilege varies" }, async (t) => {
+    const h = home(t);
+    const elsewhere = home(t);
+    mkdirSync(path.join(h, ".context-mode"), { recursive: true });
+    symlinkSync(elsewhere, path.join(h, ".context-mode", "reports"));
+    const { writeIssueReport } = await import("../src/core/ops/doctor-issue.ts");
+    await assert.rejects(writeIssueReport({
+      ctx: ctxOf(h), adapter: getAdapter("claude-code"), env: hostOf(h).env,
+      bundleDir: h, rows: [], envLine: "", table: "",
+    }), /plain directory/);
+    assert.deepEqual(readdirSync(elsewhere), []);
   });
 
   test("[M5] doctor-issue/agent-report.yml has one required field per report heading; config.yml points to Discord and the docs", () => {
@@ -3013,31 +3026,32 @@ describe("ADR-0026 OMP doctor: agent omp, OMP plugin store, OMP verbs, host-limi
     assert.equal(r.text.includes(path.join(home, ".pi")), false, r.text);
     assert.equal(r.text.includes("~/.pi"), false, r.text);
     assert.equal(r.text.includes("context-mode doctor --agents omp") || r.text.includes("context-mode setup --agents omp"), false, r.text);
-    assert.ok(["omp plugin list", "omp plugin install context-mode"].map((c) => C.REPORT_COMMAND_PREFIX + c).includes(runLine(r.text)), runLine(r.text));
+    assert.ok(["omp plugin list", "pennix repair context-mode"].map((c) => C.REPORT_COMMAND_PREFIX + c).includes(runLine(r.text)), runLine(r.text));
   });
 
-  test("[ADR-0026 T28] no lock entry, or no package.json dependency: D3 FAIL, fix omp plugin install context-mode", (t) => {
+  test("[ADR-0026 T28] no lock entry, or no package.json dependency: D3 FAIL, repair goes to Lifecycle", (t) => {
     const empty = tmp(t);
     const a = checkHostConfig(OMP, envOf(empty), empty);
     assert.equal(a.status, "FAIL");
-    assert.equal(a.fixCommand, "omp plugin install context-mode");
+    assert.equal(a.fixCommand, "pennix repair context-mode");
     const noDep = tmp(t);
     install(noDep, { dep: false });
     const b = checkHostConfig(OMP, envOf(noDep), noDep);
     assert.equal(b.status, "FAIL", JSON.stringify(b));
-    assert.equal(b.fixCommand, "omp plugin install context-mode");
+    assert.equal(b.fixCommand, "pennix repair context-mode");
     assert.ok(b.detail.includes(pkgFile(noDep)), b.detail);
   });
 
-  test("[ADR-0026 T29] lock says enabled false: D3 FAIL, fix omp plugin enable context-mode; the closing line names it", async (t) => {
+  test("[ADR-0026 T29] lock says enabled false: D3 FAIL; public repair advice names Lifecycle", async (t) => {
     const home = tmp(t);
     install(home, { enabled: false });
     const d3 = checkHostConfig(OMP, envOf(home), home);
     assert.equal(d3.status, "FAIL");
-    assert.equal(d3.fixCommand, "omp plugin enable context-mode");
+    assert.equal(d3.fixCommand, "pennix repair context-mode");
     assert.ok(d3.detail.includes(lockFile(home)), d3.detail);
     const r = await reply(home);
-    assert.equal(runLine(r.text), C.REPORT_COMMAND_PREFIX + "omp plugin enable context-mode");
+    assert.equal(runLine(r.text), C.REPORT_COMMAND_PREFIX + "pennix repair context-mode");
+    assert.ok(r.text.includes("Fix: pennix repair context-mode"));
   });
 
   test("[ADR-0026 M6] Pennix D1 keeps Lifecycle as update owner even on OMP", () => {
@@ -3085,14 +3099,14 @@ describe("ADR-0026 OMP doctor: agent omp, OMP plugin store, OMP verbs, host-limi
     assert.equal(ompInfoLines(envOf(home), "18.20.0").some((l) => l.includes("disabledServers")), false);
   });
 
-  test("[ADR-0026 T31, T32] PI_CODING_AGENT_DIR alone and Pi-Bolt stay Pi: no OMP line, Pi's own commands", async (t) => {
+  test("[ADR-0026 T31, T32] PI_CODING_AGENT_DIR alone and Pi-Bolt stay Pi: no OMP line, Lifecycle owns repairs", async (t) => {
     for (const [extra, client] of [[{ PI_CODING_AGENT_DIR: "pi-agent" }, undefined], [{ PI_BOLT: "1" }, { name: "pi-bolt", version: "1.0.0" }]]) {
       const home = tmp(t);
       const env = Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, k === "PI_CODING_AGENT_DIR" ? path.join(home, v) : v]));
       const r = await reply(home, "pi", env, client);
       assert.equal(r.text.includes("agent omp"), false, r.text);
       assert.equal(r.text.includes("OMP") || r.text.includes("omp plugin") || r.text.includes(".omp"), false, r.text);
-      assert.ok(["pi list", "pi install npm:context-mode"].map((c) => C.REPORT_COMMAND_PREFIX + c).includes(runLine(r.text)), runLine(r.text));
+      assert.ok(["pi list", "pennix repair context-mode"].map((c) => C.REPORT_COMMAND_PREFIX + c).includes(runLine(r.text)), runLine(r.text));
       assert.equal(d1UpdateCommand("pi", envOf(home, env), undefined), "pennix update context-mode");
     }
   });
@@ -3101,7 +3115,7 @@ describe("ADR-0026 OMP doctor: agent omp, OMP plugin store, OMP verbs, host-limi
     const home = tmp(t);
     const r = await reply(home, "pi");
     const d3 = checkHostConfig(getAdapter("pi"), envOf(home), home);
-    assert.equal(d3.fixCommand, "pi install npm:context-mode");
+    assert.equal(d3.fixCommand, "pennix repair context-mode");
     assert.ok(d3.detail.includes(path.join(home, ".pi", "agent", "settings.json")), d3.detail);
     assert.equal(r.text.includes("OMP") || r.text.includes("omp "), false, r.text);
   });

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, utimesSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, utimesSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,11 +119,21 @@ test("[M1] GP8/cleanup-live-owner-kept (V22): a live owner PID + last access > 1
 
 test("[M1] GP8/cleanup-dead-owner-old-deleted (V22): a dead PID + last access older than 14 days is deleted", async (t) => {
   const f = fixture(t);
-  // A stale, owner-less project dir (empty DB = last access 0), then a fresh server for a
-  // DIFFERENT project; its first resolution runs the sweep (D-M1-11).
+  // Seed a recognized schema through the real bundle, then close every owner before aging it.
+  const seed = f.spawnOne();
+  await seed.request("initialize", INIT);
+  await seed.request("tools/call", { name: "ctx_stats", arguments: {} });
+  await seed.close();
+  const oldDir = path.dirname(onlyProjectDb(f.projectsDir));
   const staleDir = path.join(f.projectsDir, "a".repeat(16));
-  mkdirSync(staleDir, { recursive: true });
-  writeFileSync(path.join(staleDir, "context.db"), "");
+  renameSync(oldDir, staleDir);
+  const db = new DatabaseSync(path.join(staleDir, "context.db"));
+  try {
+    const old = Date.now() - 15 * 86_400_000;
+    db.prepare("UPDATE events SET created_at = ?, accessed_at = ?").run(old, old);
+  } finally {
+    db.close();
+  }
 
   const client = f.spawnOne();
   await client.request("initialize", INIT);
@@ -131,6 +141,19 @@ test("[M1] GP8/cleanup-dead-owner-old-deleted (V22): a dead PID + last access ol
   await client.close();
 
   checkGolden("GP8", "cleanup-dead-owner-old-deleted", normalize({ staleDirDeleted: !existsSync(staleDir), projectCount: readdirSync(f.projectsDir).length }));
+});
+
+test("[M1] GP8/cleanup-unrecognized-schema-kept: an empty file is not a recognized disposable database", async (t) => {
+  const f = fixture(t);
+  const staleDir = path.join(f.projectsDir, "a".repeat(16));
+  mkdirSync(staleDir, { recursive: true });
+  const file = path.join(staleDir, "context.db");
+  writeFileSync(file, "");
+  const client = f.spawnOne();
+  await client.request("initialize", INIT);
+  await client.request("tools/call", { name: "ctx_stats", arguments: {} });
+  await client.close();
+  assert.equal(statSync(file).size, 0, "unknown schema is preserved without migration or deletion");
 });
 
 test("[M1] GP8/stats-heartbeat-no-timer-db-open (D-M1-12: 60s idle window): idle server opens 0 DBs outside its own session", async (t) => {

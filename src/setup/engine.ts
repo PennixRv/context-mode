@@ -338,13 +338,13 @@ function pluginListIssue(h: Extract<HookInstall, { kind: "plugin-list" }>): stri
   const cur = isObj(doc) ? doc[h.key[0]] : undefined;
   const list = Array.isArray(cur) ? cur : [];
   const listed = list.includes(h.entry);
-  if (listed && nativePluginsKey(doc, h.file)) return `${h.file}: context-mode loads twice (native entry and ${h.entry}), every hook fires twice; run: context-mode setup`;
+  if (listed && nativePluginsKey(doc, h.file)) return `${h.file}: context-mode loads twice (native entry and ${h.entry}), every hook fires twice; run: pennix repair context-mode`;
   // D-R54-OC-PLUGINS-DIR-1 (review round 2): the global entry loads the hooks in every project, a project plugins file
   // only in its own project, so the fix is to remove the project file (setup never edits a project file).
   const proj = listed ? projectPluginFile(h) : undefined;
   if (proj !== undefined) return `${proj}: context-mode loads twice in this project (this file and ${h.entry} in ${h.file}), every hook fires twice; remove ${proj}, the ${h.file} entry loads the hooks in every project`;
   const stale = list.find((e) => isStaleOwnPlugin(e, h.entry));
-  if (stale !== undefined) return `${h.file}: plugin file missing, so OpenCode never loads the hooks (${String(stale)}); run: context-mode setup`;
+  if (stale !== undefined) return `${h.file}: plugin file missing, so OpenCode never loads the hooks (${String(stale)}); run: pennix repair context-mode`;
   return undefined;
 }
 
@@ -356,7 +356,7 @@ function kiroDisabledIssue(h: Extract<HookInstall, { kind: "file" }>): string | 
   try { doc = parseHostConfig("kiro", h.file, text, "json"); } catch { return undefined; }
   const hooks = isObj(doc) && Array.isArray(doc.hooks) ? doc.hooks : [];
   const off = hooks.filter((e) => isObj(e) && e.enabled === false && isObj(e.action) && isOwnHookCommand(e.action.command, "kiro")).map((e) => String((e as Json).name));
-  return off.length ? `${h.file}: kiro skips the disabled context-mode hook${off.length > 1 ? "s" : ""} (${off.join(", ")}); set "enabled" to true or run: context-mode setup` : undefined;
+  return off.length ? `${h.file}: kiro skips the disabled context-mode hook${off.length > 1 ? "s" : ""} (${off.join(", ")}); set "enabled" to true or run: pennix repair context-mode` : undefined;
 }
 
 /** ADR-0020 hook channel: write or merge the host hook file, or add the in-process plugin list entry. */
@@ -1091,7 +1091,7 @@ async function codexCacheResult(row: CheckRow, ctx: SetupContext, apply?: { run:
   res.changes = edits.flatMap((e) => e.changes);
   const plugin = `the codex plugin in ${codexPluginHomeOf(ctx.pkgDir)} runs the MCP server and the hooks`;
   if (!apply && found.length) {
-    res.checks = found.map((f) => ({ name: "pinned-entry", ok: false, detail: `${f}; ${plugin}, this entry runs a second copy and its path goes away on a plugin update; run: context-mode setup` }));
+    res.checks = found.map((f) => ({ name: "pinned-entry", ok: false, detail: `${f}; ${plugin}, this entry runs a second copy and its path goes away on a plugin update; run: pennix repair context-mode` }));
     return { ...res, status: "FAIL", reason: res.checks.map((c) => `${c.name}: ${c.detail}`).join("; ") };
   }
   if (apply && !apply.dryRun) {
@@ -1455,7 +1455,7 @@ export async function inspectInstallation(opts: SetupOptions): Promise<SetupResu
 }
 
 /** Setup-engine verification may start hosts and probes; the strictly read-only CLI uses inspectInstallation. */
-export const V1_FORM_REASON = "old context-mode entry, run: context-mode setup";
+export const V1_FORM_REASON = "old context-mode entry, run: pennix repair context-mode";
 export const NOT_SET_UP_REASON = "not set up, run context-mode setup";
 export async function runDoctor(opts: SetupOptions): Promise<SetupResult> {
   const ctx: SetupContext = { home: opts.home, pkgDir: opts.pkgDir, env: opts.env, cwd: opts.cwd };
@@ -1520,7 +1520,7 @@ function missingPinnedChecks(row: CheckRow): Check[] {
     if (isObj(doc)) walk(doc.hooks);
   }
   return [...new Set(paths)].filter((f) => path.isAbsolute(f) && !existsSync(f))
-    .map((f) => ({ name: "missing-file", ok: false, detail: `${f} does not exist (a Codex plugin update replaces its version dir); run: context-mode setup` }));
+    .map((f) => ({ name: "missing-file", ok: false, detail: `${f} does not exist (a Codex plugin update replaces its version dir); run: pennix repair context-mode` }));
 }
 
 /** The hook.mjs path in an own hook command: from the quote or space before it up to HOOK_BUNDLE. */

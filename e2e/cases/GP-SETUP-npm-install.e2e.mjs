@@ -133,6 +133,7 @@ const MISE_STANDIN = String.raw`#include <stdio.h>
 #include <libgen.h>
 int main(int argc, char **argv) {
   const char *state = getenv("FAKE_STATE");
+  if (state) { FILE *f = fopen(state, "a"); if (f) { fputs("invoked\n", f); fclose(f); } }
   if (strcmp(basename(argv[0]), "claude") != 0) {
     if (argc > 2 && (strcmp(argv[1], "plugin") == 0 || strcmp(argv[1], "plugins") == 0)) {
       fprintf(stderr, "error: unrecognized subcommand '%s'\n\nUsage: mise plugins [FLAGS] [SUBCOMMAND]\n", argv[2]);
@@ -150,7 +151,7 @@ int main(int argc, char **argv) {
 }
 `;
 
-test("[M6] GP-SETUP/claude-mise-shim: setup claude-code via a mise-style symlink shim runs the shim, PASS, and the bin line names the shim (#1335)", { timeout: 300_000, skip: WIN && "mise shims are symlinks to a Unix binary" }, (t) => {
+test("[M6] GP-SETUP/claude-mise-shim: setup defers to Lifecycle and read-only doctor does not execute the shim (#1335)", { timeout: 300_000, skip: WIN && "mise shims are symlinks to a Unix binary" }, (t) => {
   const tmp = mkdtempSync(path.join(tmpdir(), "cm-setup-mise-"));
   try {
     const home = path.join(tmp, "home");
@@ -170,15 +171,15 @@ test("[M6] GP-SETUP/claude-mise-shim: setup claude-code via a mise-style symlink
       try { return { code: 0, out: execFileSync(process.execPath, [path.join(outDir, "cli.mjs"), ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) }; }
       catch (e) { return { code: e.status, out: `${e.stdout ?? ""}${e.stderr ?? ""}` }; }
     };
-    const shimBin = `bin: ${path.join(shims, "claude")}`;
     const setup = cli("setup", "--agents", "claude-code", "--yes", "--no-input");
     assert.equal(setup.out.includes("unrecognized subcommand"), false, `mise never saw the claude call: ${setup.out}`);
     assert.equal(setup.code, 2, setup.out);
     assert.match(setup.out, /Lifecycle/);
     assert.equal(existsSync(env.FAKE_STATE), false, "disabled setup never installs the plugin");
-    const doc = cli("doctor", "--agents", "claude-code");
-    const drow = doc.out.split("\n").find((l) => l.trimStart().startsWith("claude-code") && l.includes(shimBin));
-    assert.ok(drow, `doctor names the selected shim: ${doc.out}`);
+    const doc = cli("doctor", "--agents", "claude-code", "--verbose");
+    assert.equal(doc.code, 1, "missing configuration stays a diagnostic failure");
+    assert.match(doc.out, /UNKNOWN: host loading, hook trust and execution were not probed; disk checks only/);
+    assert.equal(existsSync(env.FAKE_STATE), false, "read-only doctor never invokes the host shim");
     assert.equal(doc.out.includes("unrecognized subcommand"), false, doc.out);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

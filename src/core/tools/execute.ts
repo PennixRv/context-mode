@@ -150,6 +150,9 @@ async function finish(input: ExecuteInput, ctx: ToolContext, r: RunResult, exitC
   if (intent === "" && fits && stopped === null) {
     return { text: direct, isError, sandboxBytes: fullBytes, journal };
   }
+  if (combined.trim() === "") {
+    return { text: head + "\nNo searchable output.", isError, sandboxBytes: fullBytes, journal };
+  }
   // Steps 15-17: index the full output, then select whole chunks within what is left of the cap.
   // D-EXEC-PREVIEW-1: output that does not fit OUTPUT_CAP gets a preview of EXEC_PREVIEW_BYTES; a small
   // output with an intent keeps the whole OUTPUT_CAP budget.

@@ -999,14 +999,13 @@ describe("ADR-0019 host config (concurrent blocks)", { concurrency: CONC }, () =
       assert.equal(cli.status, "PASS", cli.detail);
     });
 
-    test("[D-DOC-D3-SCOPE-1] doctor-config/D3 root that cannot be told: own detail names both paths and the native fix", async (t) => {
+    test("[D-DOC-D3-SCOPE-1] doctor-config/D3 ambiguous root names both paths and Lifecycle without choosing an uninstall", async (t) => {
       const s = await twoInstalls(t, { candOn: false });
       const d3 = checkHostConfig(getAdapter("claude-code"), s.env, s.wt);
       assert.equal(d3.status, "FAIL");
       assert.ok(!d3.detail.includes(C.D3_DETAIL([C.D3_PARTS[0]])), d3.detail);
       assert.ok(d3.detail.includes(s.user) && d3.detail.includes(s.cand), d3.detail);
-      assert.ok(d3.fixCommand.includes("claude plugin uninstall context-mode@context-mode --scope user"), d3.fixCommand);
-      assert.ok(d3.fixCommand.includes("claude plugin uninstall context-mode@cand --scope project"), d3.fixCommand);
+      assert.equal(d3.fixCommand, "pennix repair context-mode");
     });
   });
 

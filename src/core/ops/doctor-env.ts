@@ -40,7 +40,7 @@ export interface VersionInput {
   env: Record<string, string>;   // live env: PATH finds git, HOME for its config
   cwd: string;
   signal: AbortSignal;
-  updateCommand?: string;        // the agent's own update command (UPGRADE_HOST_COMMAND); default "run ctx_upgrade"
+  updateCommand?: string;        // the agent's own update command (UPGRADE_HOST_COMMAND); default Lifecycle repair
 }
 
 /** D-DOCTOR-D1-CAUSE-1: the version in <bundleDir>/package.json; no file or no string version is undefined. */

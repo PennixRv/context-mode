@@ -123,26 +123,35 @@ test("[M2] GP-SEARCH/heldout: recall@5 and MRR floors, every fixture query hits,
 
   // 1. The 7 bench scenarios: each query on its own returns at least one hit.
   const indexed = [];
+  const index = async (content, source) => {
+    const { text } = await call("ctx_index", { content, source });
+    const handle = / from (s[0-9a-z]+)\./.exec(text)?.[1];
+    assert.ok(handle, text);
+    return handle;
+  };
   for (const s of SCEN.part2) {
     const content = benchText(s);
     indexed.push(content);
-    await call("ctx_index", { content, source: s.source });
+    const source = await index(content, s.source);
     for (const q of s.queries) {
-      const { text } = await call("ctx_search", { queries: [q], source: s.source });
+      const { text } = await call("ctx_search", { queries: [q], source });
       assert.ok(hitsOf(text, s.source).length > 0, `no hit: ${s.scenario} / ${JSON.stringify(q)}\n${text}`);
     }
   }
 
   // 2. Held-out set: recall@5 and MRR@10 against the frozen expect substrings.
+  const heldSources = new Map();
   for (const s of HELD.sources) {
     const content = heldoutText(s);
     indexed.push(content);
-    await call("ctx_index", { content, source: s.label });
+    heldSources.set(s.label, await index(content, s.label));
   }
   let r5 = 0;
   let mrr = 0;
   for (const q of HELD.queries) {
-    const { text } = await call("ctx_search", { queries: [q.query], source: q.source });
+    const source = heldSources.get(q.source);
+    assert.ok(source, q.source);
+    const { text } = await call("ctx_search", { queries: [q.query], source });
     const at = hitsOf(text, q.source).slice(0, 10).findIndex((h) => q.expect.some((e) => h.includes(e)));
     if (at >= 0 && at < 5) r5++;
     if (at >= 0) mrr += 1 / (at + 1);

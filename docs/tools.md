@@ -21,9 +21,23 @@ Relevance pages are evaluated against the current index on each call. If content
 pages, a later `offset` can repeat or skip a hit; use an exact source read or timeline search when
 you need a complete, auditable sequence.
 
-MCP doctor never renames or replaces a database or its WAL/SHM. If transactional repair cannot pass integrity verification and commit, or ownership is unknown, it reports failure with [offline recovery instructions](database-recovery.md).
+MCP doctor never renames or replaces a database or its WAL/SHM. If transactional repair cannot pass integrity verification and commit, or ownership is unknown, it reports failure with [offline recovery instructions](architecture/database-recovery.md).
 
 Native CLI doctor inspects configuration and recorded installation files only. It does not start host list commands, app servers, MCP servers or hook probes, and does not open project databases. Its `PASS` means the reported disk checks passed; host loading, hook trust and execution remain `UNKNOWN`. Use the authorized installation or running-host verification route for active checks.
+
+MCP doctor reports contain the check table and runtime facts. Raw host configuration,
+environment values, hook logs and session history are not collected into the issue file.
+On POSIX, the reports directory is private (`0700`) and each new file is exclusive and
+owner-only (`0600`). Review the local report and obtain approval before sharing it.
+Installation repairs use Pennix Lifecycle; database self-healing remains the separate
+MCP operation described above.
+
+An MCP handshake proves protocol reachability. The wire version `dev` does not identify
+a release; use the bundle's package version and source stamp for that. Registration,
+hook trust, actual execution and model-visible effects require their own evidence.
+On stdin EOF the server cleans up its owners and closes the database before its
+SIGTERM shutdown path. An unexpected signal or crash does not establish that cleanup
+ran, even when both processes have stopped.
 
 ## ctx_execute
 

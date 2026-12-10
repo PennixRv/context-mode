@@ -312,7 +312,7 @@ describe("GP11 doctor and upgrade", () => {
     const rows = body.filter((l) => l.startsWith("| "));
     const rest = body.filter((l) => !l.startsWith("| "));
     assert.deepEqual(rest.filter((l) => !l.startsWith("env.")), [rest[0]], "only one non-row, non-env line");
-    assert.match(rest[0] ?? "", /^Run in a terminal: context-mode (setup|doctor) --agents claude-code$/);
+    assert.equal(rest[0], "Run in a terminal: pennix repair context-mode");
     assert.deepEqual(body, [...rows, ...rest], "rows come before the command line");
     const shape = { header: lines.slice(0, 2), checks: rows.map((l) => l.split(" | ")[0].slice(2)) };
     checkGolden("GP11", "doctor-table-golden", normalize(shape, { home, proj: repo }));

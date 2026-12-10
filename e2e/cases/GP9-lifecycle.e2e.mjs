@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, statSync, readlinkSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync, readlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,6 +82,54 @@ test("[M1] GP9/stdin-eof-exit: stdin close exits the process within 2 seconds (#
   assert.ok(ms < 2000, `exit took ${ms}ms, expected < 2000ms`);
   checkGolden("GP9", "stdin-eof-exit", normalize({ code, exitMs: ms }));
 });
+
+test("[M1] GP9/C03: EOF cleanup and abrupt exit have distinct owner evidence; wire dev is not a release version",
+  { timeout: 15_000, skip: process.platform === "win32" && "POSIX signal and stale-owner evidence" }, async (t) => {
+    for (const stop of ["eof", "kill"]) {
+      const home = realpathSync(mkdtempSync(path.join(tmpdir(), "cm-gp9-owner-")));
+      t.after(() => rmSync(home, { recursive: true, force: true }));
+      const data = path.join(home, "data");
+      mkdirSync(path.join(home, ".git"));
+      writeFileSync(path.join(home, ".git", "HEAD"), "ref: refs/heads/main\n");
+      const child = spawnServer(t, { HOME: home, USERPROFILE: home, CLAUDE_PROJECT_DIR: home, CONTEXT_MODE_DATA_DIR: data }, { cwd: home });
+      const done = waitExit(child);
+      let pending = "";
+      const indexed = new Promise((resolve, reject) => {
+        child.stdout.on("data", (chunk) => {
+          pending += chunk.toString();
+          let at;
+          while ((at = pending.indexOf("\n")) >= 0) {
+            const reply = JSON.parse(pending.slice(0, at));
+            pending = pending.slice(at + 1);
+            if (reply.id === 1) {
+              assert.equal(reply.result.serverInfo.version, "dev");
+              assert.notEqual(reply.result.serverInfo.version, JSON.parse(readFileSync(path.join(RELEASE_OUT, "package.json"), "utf8")).version);
+              child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+              child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call",
+                params: { name: "ctx_index", arguments: { content: "owner evidence", source: "c03" } } }) + "\n");
+            }
+            if (reply.id === 2) {
+              if (reply.error || reply.result?.isError) reject(new Error(JSON.stringify(reply)));
+              else resolve();
+            }
+          }
+        });
+        child.once("error", reject);
+        done.then(() => reject(new Error("server exited before indexing")));
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
+        params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "c03-evidence", version: "1" } } }) + "\n");
+      await indexed;
+      const projects = path.join(data, "projects");
+      const owners = path.join(projects, readdirSync(projects)[0], "owners");
+      assert.equal(readdirSync(owners).filter((name) => name.endsWith(".pid")).length, 1);
+      if (stop === "eof") child.stdin.end();
+      else child.kill("SIGKILL");
+      const result = await done;
+      assert.equal(result.signal, stop === "eof" ? "SIGTERM" : "SIGKILL");
+      assert.equal(readdirSync(owners).filter((name) => name.endsWith(".pid")).length, stop === "eof" ? 0 : 1);
+    }
+  });
 
 test("[M1] GP9/idle-cpu-stdin-exit (V20): 10s idle with stdin open, process CPU grows <= 1% of wall time, then exits cleanly on EOF", async (t) => {
   const child = spawnServer(t, {});

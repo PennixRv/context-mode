@@ -6,7 +6,6 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "node:test";
-import { tap } from "node:test/reporters";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -58,24 +57,30 @@ export async function runAll(opts = {}) {
     testNamePatterns: target ? [new RegExp(`^\\[(${tags})\\]`)] : undefined,
   });
 
-  const results = new Map(); // gp id -> { pass, fail }
+  const results = new Map(); // gp id -> { pass, fail, skip }
   let anyFail = false;
 
   for await (const event of stream) {
+    if (event.type === "test:stderr") process.stderr.write(event.data.message);
     if (event.type === "test:pass" || event.type === "test:fail") {
       const name = event.data.name ?? "";
-      if (milestone && !milestoneAtOrBelow(name, milestone)) continue;
+      // A load failure has no milestone tag; filtering it would turn a broken suite green.
+      if (event.type === "test:pass" && milestone && !milestoneAtOrBelow(name, milestone)) continue;
       const gpMatch = /GP\d+/.exec(event.data.file ?? "") || /GP\d+/.exec(name);
       const gpId = gpMatch ? gpMatch[0] : "GP?";
-      const bucket = results.get(gpId) ?? { pass: 0, fail: 0 };
-      if (event.type === "test:pass") bucket.pass += 1;
+      const bucket = results.get(gpId) ?? { pass: 0, fail: 0, skip: 0 };
+      const skipped = event.data.skip || event.data.todo;
+      const requiredSkip = skipped && name.startsWith("[M7]");
+      if (skipped && !requiredSkip) bucket.skip += 1;
+      else if (event.type === "test:pass" && !requiredSkip) bucket.pass += 1;
       else {
         bucket.fail += 1;
         anyFail = true;
         // DX (review-M1 #4): name the failing case and its first error line, so a gate FAIL is
         // actionable without a rerun.
         const err = event.data.details?.error;
-        const why = String(err?.cause?.message ?? err?.message ?? "no error detail").split("\n")[0];
+        const why = requiredSkip ? `required check did not run: ${event.data.skip || event.data.todo}`
+          : String(err?.cause?.message ?? err?.message ?? "no error detail").split("\n")[0];
         console.error(`FAIL ${name}: ${why}`);
       }
       results.set(gpId, bucket);
@@ -86,9 +91,13 @@ export async function runAll(opts = {}) {
   // line { ok, gp } so the live harness's local branch can parse it (DEVIATIONS row for
   // e2e/live/cases kind "local", D-M1-F1-2). Exit code stays §5 step 4.
   const gp = {};
-  for (const [gpId, { pass, fail }] of results) {
-    console.error(`${gpId}: ${fail === 0 ? "PASS" : "FAIL"} (${pass} pass, ${fail} fail)`);
-    gp[gpId] = { pass, fail };
+  if (![...results.values()].some((r) => r.pass > 0)) {
+    anyFail = true;
+    console.error("FAIL run: no selected check passed");
+  }
+  for (const [gpId, { pass, fail, skip }] of results) {
+    console.error(`${gpId}: ${fail > 0 ? "FAIL" : pass > 0 ? "PASS" : "SKIP"} (${pass} pass, ${fail} fail, ${skip} skip)`);
+    gp[gpId] = { pass, fail, skip };
   }
   console.log(JSON.stringify({ ok: !anyFail, gp }));
 
@@ -97,5 +106,5 @@ export async function runAll(opts = {}) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const milestone = parseMilestoneArg(process.argv);
-  runAll({ milestone }).then((code) => process.exit(code));
+  runAll({ milestone }).then((code) => { process.exitCode = code; });
 }

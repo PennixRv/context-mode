@@ -64,6 +64,61 @@ function realCalls() {
   };
 }
 
+describe("C03 GP milestone runner", () => {
+  for (const [name, source, diagnostic] of [
+    ["preserves the first failure after a large diagnostic stream", 'test("first cause", () => { console.log("x".repeat(4 * 1024 * 1024)); throw new Error("FIRST_CAUSE_CANARY"); });', /FIRST_CAUSE_CANARY/],
+    ["rejects a required M7 skip beside a passing test", 'test("ordinary pass", () => {}); test("[M7] required", {skip:"missing capability"}, () => {});', /required M7 check did not run/],
+    ["rejects a unit suite with only optional skips", 'test("optional", {skip:"platform"}, () => {});', /pass 0/],
+  ]) {
+    test("C03 gate " + name, (t) => {
+      const dir = mkdtempSync(path.join(tmpdir(), "cm-gate-drain-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const put = (name, text) => {
+        const file = path.join(dir, name);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, text);
+      };
+      put("scripts/gate.mjs", readFileSync(path.join(ROOT, "scripts/gate.mjs"), "utf8"));
+      put("build/build.mjs", "");
+      put("node_modules/typescript/bin/tsc", "");
+      put("tests/drain.test.mjs", 'import {test} from "node:test"; ' + source);
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      const result = spawnSync(process.execPath, [path.join(dir, "scripts/gate.mjs"), "--all", "--quick"], { encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 });
+      assert.equal(result.status, 1);
+      assert.match(result.stdout, /FAIL v2-unit/);
+      assert.match(result.stdout + result.stderr, diagnostic);
+    });
+  }
+
+  for (const [name, source, expected] of [
+    ["module loading fails before a tagged test", 'throw new Error("LOAD_FAILURE");', 1],
+    ["required M7 skip is not a pass", 'import { test } from "node:test"; test("[M7] required", {skip:"unavailable"}, () => {});', 1],
+    ["optional platform skip remains separate", 'import { test } from "node:test"; test("[M1] optional", {skip:"platform"}, () => {}); test("[M7] required", () => {});', 0],
+    ["zero selected tests cannot pass", 'import { test } from "node:test"; test("[M8] future", () => {});', 1],
+  ]) {
+    test(name, (t) => {
+      const dir = mkdtempSync(path.join(tmpdir(), "cm-gp-runner-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      writeFileSync(path.join(dir, "GP1-fixture.e2e.mjs"), source);
+      const runner = pathToFileURL(path.join(ROOT, "e2e/cases/run.mjs")).href;
+      const code = `import(${JSON.stringify(runner)}).then(({runAll}) => runAll({dir:${JSON.stringify(dir)}, milestone:"M7"})).then(code => { process.exitCode = code; });`;
+      const driver = path.join(dir, "driver.mjs");
+      writeFileSync(driver, code);
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT; // This child is the runner, not a node:test worker.
+      const result = spawnSync(process.execPath, [driver], { encoding: "utf8", env });
+      assert.equal(result.status, expected, result.stdout + result.stderr);
+      if (name.startsWith("module")) assert.match(result.stderr, /LOAD_FAILURE/);
+      if (name.startsWith("required")) assert.match(result.stderr, /required check did not run/);
+      if (name.startsWith("optional")) {
+        assert.match(result.stdout, /"skip":1/);
+        assert.match(result.stdout, /"pass":1/);
+      }
+    });
+  }
+});
+
 describe("ADR-0013 / ADR-0014 / ADR-0015 repo hygiene", { concurrency: CONC }, () => {
 describe("ADR-0015 repo: removed-file gate (allow-list)", () => {
   // build/check-removed.mjs — GS5 repo-cleanup gate (impl/15 §2, TECH-SPEC §1 GS5 + §3.10,

@@ -106,11 +106,16 @@ function v2Unit() {
   const counts = `pass ${pass ?? "?"}, fail ${failN ?? "?"}, skip ${skipped ?? "?"}, todo ${todo ?? "?"} of ${tests ?? "?"}`;
   const parts = [pass, failN, skipped, todo, cancelled];
   const sum = parts.every((n) => n !== undefined) ? parts.reduce((a, b) => a + b, 0) : undefined;
-  if (r.status !== 0 || tests === undefined || tests === 0 || sum !== tests || failN !== 0 || cancelled !== 0) {
+  const named = r.stdout.split("\n").filter((l) => /^\s*ok \d+ - .*# (SKIP|TODO)/.test(l)).map((l) => l.replace(/^\s*ok \d+ - /, "").trim());
+  const required = named.filter((name) => name.startsWith("[M7]"));
+  if (required.length > 0) {
+    dumpChild("v2-unit", r);
+    return { status: "FAIL", detail: `required M7 check did not run: ${required.join(" | ")}; ${counts}` };
+  }
+  if (r.status !== 0 || tests === undefined || tests === 0 || pass === 0 || sum !== tests || failN !== 0 || cancelled !== 0) {
     dumpChild("v2-unit", r);
     return { status: "FAIL", detail: `node --test tests/ exit ${r.status}: ${counts}, cancelled ${cancelled ?? "?"}` };
   }
-  const named = r.stdout.split("\n").filter((l) => /^\s*ok \d+ - .*# (SKIP|TODO)/.test(l)).map((l) => l.replace(/^\s*ok \d+ - /, "").trim());
   return { status: "PASS", detail: `node --test tests/: ${counts}${named.length ? `; not run: ${named.join(" | ")}` : ""}` };
 }
 
@@ -223,7 +228,8 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.error) {
     console.log(`FAIL args ${args.error}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   const { ms, quick } = args;
   const runners = {
@@ -243,7 +249,7 @@ function main() {
     console.log(`${res.status} ${layer} ${oneLine(res.detail)}`);
     if (res.status === "FAIL") failed = layer;
   }
-  process.exit(failed ? 1 : 0);
+  process.exitCode = failed ? 1 : 0; // Drain piped diagnostics before exiting.
 }
 
 main();

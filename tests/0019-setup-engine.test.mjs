@@ -498,7 +498,7 @@ exit 0`;
     put(path.join(s.home, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "node /x/context-mode/hooks/pretooluse.mjs" }] }] } }));
     const hook = await runDoctor(opts);
     assert.equal(hook.agents[0].status, "FAIL");
-    assert.equal(hook.agents[0].reason, "old context-mode entry, run: context-mode setup");
+    assert.equal(hook.agents[0].reason, "old context-mode entry, run: pennix repair context-mode");
   });
 
   test("whichBin: on Windows only PATHEXT names match (npm's <bin>.cmd shim), PATH key in any case", (t) => {
@@ -1149,7 +1149,7 @@ exit 0`);
     assert.equal(a.status, "FAIL", JSON.stringify(a, null, 2));
     const reg = a.checks.find((c) => c.name === "hook-registered");
     assert.equal(reg.ok, false);
-    assert.ok(reg.detail.includes("untrusted") && reg.detail.includes("context-mode setup"), reg.detail);
+    assert.ok(reg.detail.includes("untrusted") && reg.detail.includes("pennix repair context-mode"), reg.detail);
     assert.equal(existsSync(toml), false, "doctor writes nothing");
   });
 
@@ -1215,7 +1215,7 @@ exit 0`);
     Object.assign(s.env, { FAKE_COMPOSITE: "1", FAKE_LEGACY_BASELINE: "sha256:" + "0".repeat(64), FAKE_CONTENT: "sha256:" + "c".repeat(64) });
     const doc0 = await runDoctor({ home: s.home, pkgDir: s.pkgDir, env: s.env, agents: ["codex"] });
     const reg = doc0.agents[0].checks.find((c) => c.name === "hook-registered");
-    assert.equal(reg.detail, "codex lists 4 of 4 context-mode plugin hooks untrusted or modified (3 untrusted, 1 modified), so they do not run; run: context-mode setup");
+    assert.equal(reg.detail, "codex lists 4 of 4 context-mode plugin hooks untrusted or modified (3 untrusted, 1 modified), so they do not run; run: pennix repair context-mode");
     const res = await runSetup({ home: s.home, pkgDir: s.pkgDir, env: s.env, agents: ["codex"], runId: "u1" });
     assert.equal(res.agents[0].status, "PASS", JSON.stringify(res.agents[0], null, 2));
     const text = readFileSync(toml, "utf8");
@@ -1225,7 +1225,7 @@ exit 0`);
     assert.equal(doc.agents[0].status, "PASS", JSON.stringify(doc.agents[0], null, 2));
     s.env.FAKE_CONTENT = "sha256:" + "d".repeat(64); // the next upgrade
     const docAfter = await runDoctor({ home: s.home, pkgDir: s.pkgDir, env: s.env, agents: ["codex"] });
-    assert.equal(docAfter.agents[0].checks.find((c) => c.name === "hook-registered").detail, "codex lists 4 of 4 context-mode plugin hooks modified, so they do not run; run: context-mode setup");
+    assert.equal(docAfter.agents[0].checks.find((c) => c.name === "hook-registered").detail, "codex lists 4 of 4 context-mode plugin hooks modified, so they do not run; run: pennix repair context-mode");
     const again = await runSetup({ home: s.home, pkgDir: s.pkgDir, env: s.env, agents: ["codex"], runId: "u2" });
     assert.equal(again.agents[0].status, "PASS", JSON.stringify(again.agents[0], null, 2));
   });
@@ -1272,7 +1272,7 @@ exit 0`);
     assert.deepEqual(JSON.parse(readFileSync(hooks, "utf8")).hooks, CACHE_USER_HOOKS, detail);
   });
 
-  test("[#1376] doctor: hooks.json and config.toml that name a missing pinned file FAIL with that path and the fix context-mode setup", async (t) => {
+  test("[#1376] doctor: hooks.json and config.toml that name a missing pinned file FAIL with that path and the Lifecycle repair route", async (t) => {
     const s = sandbox(t);
     const old = path.join(s.home, ".codex", "plugins", "cache", "context-mode", "context-mode", "2.1.8");
     const ver = codexCachePkg(s, "2.1.10");
@@ -1286,11 +1286,11 @@ exit 0`);
     for (const missing of [path.join(old, "server.mjs"), path.join(old, "hook.mjs")]) {
       const bad = a.checks.find((c) => !c.ok && c.detail.includes(missing));
       assert.ok(bad, `no failing check names ${missing}\n${detail}`);
-      assert.ok(bad.detail.includes("context-mode setup"), `fix line: ${bad.detail}`);
+      assert.ok(bad.detail.includes("pennix repair context-mode"), `fix line: ${bad.detail}`);
     }
   });
 
-  test("[#1376] doctor from the npm package dir: config.toml and hooks.json that name a missing pinned file FAIL with that path and the fix context-mode setup", async (t) => {
+  test("[#1376] doctor from the npm package dir: config.toml and hooks.json that name a missing pinned file FAIL with that path and the Lifecycle repair route", async (t) => {
     const s = sandbox(t);
     const old = path.join(s.home, ".codex", "plugins", "cache", "context-mode", "context-mode", "2.1.8");
     put(path.join(s.home, ".codex", "config.toml"), CACHE_USER_TOML + pinnedToml(old));
@@ -1302,7 +1302,7 @@ exit 0`);
     for (const missing of [path.join(old, "server.mjs"), path.join(old, "hook.mjs")]) {
       const bad = a.checks.find((c) => !c.ok && c.detail.includes(missing));
       assert.ok(bad, `no failing check names ${missing}\n${detail}`);
-      assert.ok(bad.detail.includes("context-mode setup"), `fix line: ${bad.detail}`);
+      assert.ok(bad.detail.includes("pennix repair context-mode"), `fix line: ${bad.detail}`);
     }
   });
 
