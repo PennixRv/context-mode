@@ -312,14 +312,29 @@ test("[M2] GP4/batch-timeout-bounds-whole-handler", async () => {
   // (15 s, two orders of magnitude under EXEC_TIMEOUT_MS), so the whole-handler loop is not stuck
   // waiting out a per-command sleep.
   const t0 = Date.now();
-  const reply = await callBatch({
-    commands: ["echo first-xyz", "node -e \"for (let i=0;i<20000;i++) process.stdout.write('needle '.repeat(50))\"", "echo second-xyz"],
-    queries: ["first-xyz", "needle", "second-xyz"],
-  });
-  const tookMs = Date.now() - t0;
-  assert.ok(tookMs < 15000, `whole batch handler took ${tookMs}ms`);
-  assert.equal(reply.isError, false);
-  golden("batch-timeout-bounds-whole-handler", reply);
+  const client = spawnBundle(SERVER_BUNDLE, ENV);
+  try {
+    await client.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "e2e", version: "0.0.0" } });
+    const reply = await client.request("tools/call", { name: "ctx_batch", arguments: {
+      commands: ["echo first-xyz", "node -e \"for (let i=0;i<20000;i++) process.stdout.write('needle '.repeat(50))\"", "echo second-xyz"],
+      queries: ["first-xyz", "needle", "second-xyz"],
+    } });
+    const tookMs = Date.now() - t0;
+    assert.ok(tookMs < 15000, `whole batch handler took ${tookMs}ms`);
+    assert.equal(reply.isError, false);
+    const text = reply.content[0].text;
+    assert.match(text, /^3\/3 executed; 0 nonzero, 0 unknown, 0 not run\./);
+    assert.match(text, /\n## first-xyz\nfirst-xyz\n/);
+    assert.match(text, /\n## second-xyz\nsecond-xyz\n/);
+    // A shared project DB can give this call a different source serial in CI.
+    const source = /more: ctx_search\(\{queries:\[\.\.\.\], source:"(ctx_batch:\d+:\d+)"\}\)/.exec(text)?.[1];
+    assert.ok(source, "large output must retain a continuation");
+    const tail = await client.request("tools/call", { name: "ctx_search", arguments: { queries: ["second-xyz"], source } });
+    assert.equal(tail.isError, false);
+    assert.match(tail.content[0].text, /#\d+:.*second-xyz/);
+  } finally {
+    await client.close();
+  }
 });
 
 // ---- windows-only rows (D-M2-arch-1: run only on the Windows CI job, skip on POSIX) ----
