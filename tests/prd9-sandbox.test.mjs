@@ -22,6 +22,7 @@ import { capturedOutput, runProcess } from "../src/core/sandbox/spawn.ts";
 import { ctxBatch, runBatch, runPool } from "../src/core/tools/batch.ts";
 import { ctxExecute, ctxExecuteSchema } from "../src/core/tools/execute.ts";
 import { ctxSearch } from "../src/core/tools/search.ts";
+import { ctxIndex } from "../src/core/tools/index.ts";
 
 describe("PRD-v2 section 9: output cap", { concurrency: CONC }, () => {
   // Unit tests for src/core/sandbox/cap.ts (impl/03 §3).
@@ -557,6 +558,30 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
   test("ctx_batch is not readOnly (it runs commands)", () => {
     assert.equal(ctxBatch.name, "ctx_batch");
     assert.equal(ctxBatch.readOnly, false);
+  });
+
+  test("ctx_batch: the more source reaches both ends of a multi-write batch without mixing sessions", async () => {
+    const root = mkdtempSync(join(tmpdir(), "cm-bmulti-"));
+    try {
+      const ctx = ctxFor(root);
+      const commands = ["echo batchstartmarker", "yes 'neutral words for padding' | head -n 46000", "echo batchendmarker"];
+      const [a, b] = await Promise.all([
+        ctxBatch.handler({ commands, queries: ["absentword"] }, ctx),
+        ctxBatch.handler({ commands: ["yes 'different words for padding' | head -n 500", "echo othersessionmarker"], queries: ["absentword"] },
+          { ...ctx, sessionId: "s2" }),
+      ]);
+      const source = a.text.match(/source:"([^"]+)"/)[1];
+      assert.notEqual(source, b.text.match(/source:"([^"]+)"/)[1]);
+      const collision = await ctxIndex.handler({ source, content: "userlabelmarker" }, ctx);
+      assert.equal(collision.isError, false, collision.text);
+      const ref = await ctxSearch.handler({ queries: ["batchstartmarker", "batchendmarker", "othersessionmarker", "userlabelmarker"], source }, ctx);
+      assert.equal(ref.isError, false, ref.text);
+      assert.match(ref.text, /#\d+:.*batchstartmarker/);
+      assert.match(ref.text, /#\d+:.*batchendmarker/);
+      assert.doesNotMatch(ref.text, /#\d+:.*(?:othersessionmarker|userlabelmarker)/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("ctxBatch runs each command and answers each query from the combined output", async () => {

@@ -44,7 +44,9 @@ interface Item { sourceKind: SourceKind; label: string; kind: ChunkKind; read():
 // ADR-0009 §8.2: "decision" is the reserved ctx_search source; a user text with that label is renamed
 // once, for every branch, so the reserved label only ever names decision rows.
 function userLabel(label: string): string {
-  return label === DECISION_SOURCE ? DECISION_USER_LABEL : label;
+  if (label === DECISION_SOURCE) return DECISION_USER_LABEL;
+  // Keep labels printed by ctx_batch unambiguous even after a later ctx_index.
+  return /^ctx_batch:\d+:\d+(?::status)?$/.test(label) ? label + " (user)" : label;
 }
 
 function kindOfPath(p: string): ChunkKind {

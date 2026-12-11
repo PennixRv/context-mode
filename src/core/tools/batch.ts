@@ -16,7 +16,7 @@ import { buildChildEnv } from "../sandbox/env.ts";
 import { findRuntime, noRuntimeError } from "../sandbox/runtimes.ts";
 import { capturedOutput, runProcess } from "../sandbox/spawn.ts";
 import { closeDb, openDb } from "../store/db.ts";
-import { ftsInsert, ftsQuery, nextLabelSerial } from "../store/fts.ts";
+import { appendSourceChunks, ftsInsert, ftsQuery, reserveBatchSource, type SourceDraft } from "../store/fts.ts";
 import { unknownField } from "./search.ts";
 
 export type { BatchInput } from "../contracts/types.ts";
@@ -107,7 +107,7 @@ async function runCommand(cmd: string, shell: string | null, ctx: ToolContext, d
 
 /** Why indexing stopped before the end: the Q8 deadline (or a cancel), or the ingest byte budget. */
 type IndexStop = "deadline" | "budget" | null;
-interface Indexed { bodies: Map<string, string>; raw: Map<string, string>; ids: number[]; indexed: number; total: number; stop: IndexStop; }
+interface Indexed { bodies: Map<string, string>; raw: Map<string, string>; indexed: number; total: number; stop: IndexStop; }
 
 function chunkKey(sourceId: number, ord: number): string {
   return sourceId + ":" + ord;
@@ -131,12 +131,11 @@ function shown(chunks: Chunk[], heads: string[]): string[] {
 // D-M2-R4-1 (#961): one call ingests at most `budgetBytes` (the tool passes RETENTION_SIZE_CAP_BYTES).
 // Whole chunks only, in output order: the first chunk that would pass the budget ends the ingest and
 // the reply says how many bytes were indexed. No chunk is cut.
-function indexCombined(db: DbHandle, ctx: ToolContext, label: string, ran: CmdOut[], deadline: number, budgetBytes: number): Indexed {
+function indexCombined(db: DbHandle, ctx: ToolContext, source: SourceDraft, id: number, ran: CmdOut[], deadline: number, budgetBytes: number): Indexed {
   const chunks = chunkText(ran.map((r) => r.block).join(BLOCK_SEP), "text");
   const display = shown(chunks, ran.map((r) => r.head));
   const bodies = new Map<string, string>();
   const raw = new Map<string, string>(); // the indexed text with its `$ <command>` marker, for output no query showed
-  const ids: number[] = []; // D-BATCH-OWN-SOURCE-1: the source rows this call wrote
   let total = 0;
   for (const c of chunks) total += c.bytes;
   let indexed = 0;
@@ -148,18 +147,7 @@ function indexCombined(db: DbHandle, ctx: ToolContext, label: string, ran: CmdOu
     // D-M2-T11-1: the first group is always written, so a timed-out batch still indexes what ran
     // (A14); every later group needs time left (Q8). Overrun: at most one INDEX_WRITE_CHUNK write.
     if (ctx.signal.aborted || (indexed > 0 && Date.now() >= deadline)) return false;
-    const id = ftsInsert(db, {
-      projectKey: ctx.project.projectKey,
-      sessionId: ctx.sessionId,
-      worktree: ctx.project.worktree,
-      agent: ctx.project.agent,
-      kind: "content",
-      label,
-      bytes: groupBytes,
-      chunkCount: group.length,
-      createdAt: Date.now(),
-    }, group);
-    ids.push(id);
+    appendSourceChunks(db, id, source, group, groupBytes);
     for (const c of group) { bodies.set(chunkKey(id, c.ord), display[c.ord]); raw.set(chunkKey(id, c.ord), c.text); }
     indexed += groupBytes;
     group = [];
@@ -169,15 +157,15 @@ function indexCombined(db: DbHandle, ctx: ToolContext, label: string, ran: CmdOu
   for (const c of chunks) {
     if (queued + c.bytes > budgetBytes) {
       const stop: IndexStop = flush() ? "budget" : "deadline"; // flush first: it adds to `indexed`
-      return { bodies, raw, ids, indexed, total, stop };
+      return { bodies, raw, indexed, total, stop };
     }
-    if (group.length > 0 && groupBytes + c.bytes > INDEX_WRITE_CHUNK && !flush()) return { bodies, raw, ids, indexed, total, stop: "deadline" };
+    if (group.length > 0 && groupBytes + c.bytes > INDEX_WRITE_CHUNK && !flush()) return { bodies, raw, indexed, total, stop: "deadline" };
     group.push(c);
     groupBytes += c.bytes;
     queued += c.bytes;
   }
   const stop: IndexStop = flush() ? null : "deadline";
-  return { bodies, raw, ids, indexed, total, stop };
+  return { bodies, raw, indexed, total, stop };
 }
 
 // ---- steps 6-8: answer each query inside its share ----
@@ -255,8 +243,11 @@ export async function runBatch(input: unknown, ctx: ToolContext, boundMs: number
     const db = await openDb(ctx.project);
     // D-BATCH-OWN-SOURCE-1: one label per call, so `source` in ctx_search names this call's output only.
     // Labels of older versions ("ctx_batch:<turn>") stay in the store and stay readable by `source`.
-    const turnPrefix = LABEL_PREFIX + ctx.turn + LABEL_SEP;
-    const label = turnPrefix + nextLabelSerial(db, ctx.sessionId, turnPrefix);
+    const source: SourceDraft = {
+      sessionId: ctx.sessionId, worktree: ctx.project.worktree, agent: ctx.project.agent,
+      kind: "content", label: LABEL_PREFIX + ctx.turn + LABEL_SEP, createdAt: Date.now(),
+    };
+    const { id, label } = reserveBatchSource(db, source);
     let sections: string[];
     let idx: Indexed;
     // Execution facts must survive query selection, including when the last command succeeds.
@@ -278,7 +269,7 @@ export async function runBatch(input: unknown, ctx: ToolContext, boundMs: number
     let showMore: boolean;
     try {
       // Steps 3-5: what ran is indexed, a stopped command's block carries its error line.
-      idx = indexCombined(db, ctx, label, ran, deadline, budgetBytes);
+      idx = indexCombined(db, ctx, source, id, ran, deadline, budgetBytes);
       const stop = last.error;
       const cut = idx.indexed < idx.total ? "Indexed " + idx.indexed + " of " + idx.total + " B." : null;
       const timeout = formatError("TIMEOUT", { ms: boundMs });
@@ -288,7 +279,7 @@ export async function runBatch(input: unknown, ctx: ToolContext, boundMs: number
       // The footer budget is reserved always, so printing it later never pushes the reply past OUTPUT_CAP.
       const fixed = bytes(statusText) + 1 + (notice === null ? 0 : bytes(notice) + 1) + bytes(footer);
       const share = Math.floor((OUTPUT_CAP - fixed) / queries.length);
-      const answered = answer(db, ctx, idx.ids, queries, share, idx.bodies);
+      const answered = answer(db, ctx, idx.indexed > 0 ? [id] : [], queries, share, idx.bodies);
       sections = answered.lines;
       // Output no query showed: a little is printed with its marker (cheaper than the pointer, and nothing
       // is left out); more than that, or an ingest cut, gets the pointer.

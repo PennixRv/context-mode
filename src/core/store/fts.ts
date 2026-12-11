@@ -113,22 +113,50 @@ export function ftsInsert(db: DbHandle, src: Omit<SourceRow, "id">, chunks: Chun
  * chunk_count come from `chunks`, as ftsInsert stores them.
  */
 export function reserveSource(db: DbHandle, src: SourceDraft, chunks: Chunk[]): number {
-  let total = 0;
-  for (const c of chunks) total += c.bytes;
+  return withWrite(db, (h) => insertSourceRow(h, src, chunks));
+}
+
+function insertSourceRow(db: DbHandle, src: SourceDraft, chunks: Chunk[]): number {
+  const row = db.raw.prepare(INSERT_SOURCE).get({
+    session_id: src.sessionId,
+    worktree: src.worktree,
+    agent: src.agent,
+    kind: src.kind,
+    label: src.label,
+    bytes_total: chunks.reduce((sum, c) => sum + c.bytes, 0),
+    chunk_count: chunks.length,
+    created_ts: src.createdAt,
+    created_at: new Date(src.createdAt).toISOString(),
+  }) as { id: number };
+  return Number(row.id);
+}
+
+/** Batch pointers resolve by label before scope filtering. Allocate the label across the database,
+ * under the write lock, and identify every committed write group by the same source ID. */
+export function reserveBatchSource(db: DbHandle, src: SourceDraft): { id: number; label: string } {
   return withWrite(db, (h) => {
-    const row = h.raw.prepare(INSERT_SOURCE).get({
-      session_id: src.sessionId,
-      worktree: src.worktree,
-      agent: src.agent,
-      kind: src.kind,
-      label: src.label,
-      bytes_total: total,
-      chunk_count: chunks.length,
-      created_ts: src.createdAt,
-      created_at: new Date(src.createdAt).toISOString(),
-    }) as { id: number };
-    return Number(row.id);
+    const row = stmt(h.raw, LABEL_SERIAL).get({ prefix: src.label }) as { n: number };
+    const label = src.label + Number(row.n);
+    return { id: insertSourceRow(h, { ...src, label }, []), label };
   });
+}
+
+export function appendSourceChunks(db: DbHandle, id: number, src: SourceDraft, chunks: Chunk[], bytes: number): void {
+  withWrite(db, (h) => {
+    writeChunkRows(h, id, src, chunks);
+    h.raw.prepare("UPDATE sources SET bytes_total = bytes_total + ?, chunk_count = chunk_count + ? WHERE id = ?")
+      .run(bytes, chunks.length, id);
+  });
+}
+
+function writeChunkRows(db: DbHandle, id: number, src: SourceDraft, chunks: Chunk[]): void {
+  const ins = db.raw.prepare(INSERT_CHUNK);
+  const tri = db.raw.prepare(INSERT_TRI);
+  for (const c of chunks) {
+    const title = c.title ?? "";
+    const rid = ins.run(id, src.sessionId, src.worktree, src.agent, c.ord, c.text, title).lastInsertRowid;
+    tri.run(rid, c.text, title);
+  }
 }
 
 // D-R4-RESERVE-1: the detached write of a reserved source. When the chunk or unit write throws, the reserved
@@ -162,15 +190,7 @@ export function insertChunks(db: DbHandle, id: number, src: SourceDraft, chunks:
   }
   if (batch.length > 0) batches.push(batch);
   for (const rows of batches) {
-    withWrite(db, (h) => {
-      const ins = h.raw.prepare(INSERT_CHUNK);
-      const tri = h.raw.prepare(INSERT_TRI);
-      for (const c of rows) {
-        const title = c.title ?? "";
-        const rid = ins.run(id, src.sessionId, src.worktree, src.agent, c.ord, c.text, title).lastInsertRowid;
-        tri.run(rid, c.text, title);
-      }
-    });
+    withWrite(db, (h) => writeChunkRows(h, id, src, rows));
   }
 }
 
@@ -346,16 +366,11 @@ function typoTerms(db: DbHandle, words: string[]): string[] | null {
   return changed ? out.map((t) => `"${t.replaceAll('"', '""')}"*`) : null;
 }
 
-// D-BATCH-OWN-SOURCE-1: the next free serial n for labels "<prefix><n>" in this session (1 when none).
+// D-BATCH-OWN-SOURCE-1: the next free serial n for labels "<prefix><n>" (1 when none).
 // MAX, not COUNT: a purged label in the middle never makes a later call reuse a label that still exists.
 const LABEL_SERIAL = `
 SELECT COALESCE(MAX(CAST(substr(label, length(:prefix) + 1) AS INTEGER)), 0) + 1 AS n
-FROM sources WHERE session_id = :session_id AND substr(label, 1, length(:prefix)) = :prefix`;
-
-export function nextLabelSerial(db: DbHandle, sessionId: string, prefix: string): number {
-  const row = stmt(db.raw, LABEL_SERIAL).get({ session_id: sessionId, prefix }) as { n: number };
-  return Number(row.n);
-}
+FROM sources WHERE substr(label, 1, length(:prefix)) = :prefix`;
 
 // impl/02 §9.2 + impl/05 steps 5, 7, 8 (D-M1-T8-2, D-M1-T8-4). Zero hits -> [], never throws for
 // text input.
