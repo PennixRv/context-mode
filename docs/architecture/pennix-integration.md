@@ -1,12 +1,14 @@
 # Pennix 架构与集成记录
 
-## 当前任务：同步上游 v2.2.1
+## 上游基线与发行渠道
 
-根任务 codegraph-context-mode-upstream-sync 已批准第 2 版合同，冻结上游为 99c5f38b622c918a9a2abfe8a263a2737623e21b，组件决定及验证见 [upstream-sync-2.2.1.md](../tasks/upstream-sync-2.2.1.md)。拟发行 2.2.1-pennix.1，当前仍在合并验证，不代表已发布或部署。保留既有 Pennix 输出／恢复、身份与 Lifecycle 归属，采用适用的上游修复及 OMP 元数据。
+Pennix 在 `165baa27` 合并上游 `v2.2.1`（`99c5f38b622c918a9a2abfe8a263a2737623e21b`）。合并保留 Pennix 的输出与恢复行为、Codex 会话身份和 Lifecycle 归属，并纳入适用的上游修复及 OMP 元数据。合并决策和当时的验证见 [同步上游 v2.2.1](../tasks/upstream-sync-2.2.1.md)。
+
+Pennix Lifecycle 使用 `@pennixrv/context-mode@beta`，按锁定版本部署。npm 默认的 `@pennixrv/context-mode@latest` 不代表受管版本；上游的 `context-mode` 是独立包。上游合并点、npm 发行标签和目标机实际安装版本分别核对，安装入口见 [README](../../README.md#install)。
 
 ## 前序稳定基线：v2.1.10
 
-当前根任务为 `11-14-workflow-input-growth-context-mode-audit`，组件记录见 `docs/tasks/input-growth-audit.md`。固定上游为 `v2.1.10`、提交 `4bffb4283bf2198b959062192882a8f33655c8d0`；采用保留双亲历史的普通合并。发行目标为 `@pennixrv/context-mode@2.1.10-pennix.1`、`beta` 通道和同版本 v 标签，实施和验收事实以根任务 execution.md 为准。原稳定基线为 v2.1.5（`157464a3f47b9c5e2e068a800b3490ffca67aab2`）。
+根任务 `11-14-workflow-input-growth-context-mode-audit` 的组件记录见 [输入增长审查](../tasks/input-growth-audit.md)。当时固定上游为 `v2.1.10`、提交 `4bffb4283bf2198b959062192882a8f33655c8d0`，采用保留双亲历史的普通合并。发行目标为 `@pennixrv/context-mode@2.1.10-pennix.1`、`beta` 通道和同版本 v 标签，实施和验收事实以根任务的 `execution.md` 为准。更早的稳定基线为 `v2.1.5`（`157464a3f47b9c5e2e068a800b3490ffca67aab2`）。
 
 本轮 batch 逐项退出与未执行状态独立于查询筛选；混合/未完成结果在现有 journal 中保持未知，完整全零才是整体成功。超时/取消保留已取得的诊断输出，长状态列表以独立索引来源恢复。具名来源无匹配后按位置返回必须明确标注 fallback，不能冒充命中。这些有意变更替代旧 D-BATCH-FRAMING-1 的无状态短回复及无标记来源回退；工具输入和数据库 schema 不变。
 

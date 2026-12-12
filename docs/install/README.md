@@ -1,5 +1,7 @@
 # Install context-mode v2
 
+> 本页保留上游发行的安装、更新和卸载说明。Pennix 受管版使用 `@pennixrv/context-mode@beta`，请走 [Pennix Lifecycle 入口](../../README.md#install)，不要运行本页的安装或自更新命令。
+
 context-mode supports 11 agents. Use your agent's own install command. Each line below is the native command, then the native update command. After it, run the check: `context-mode doctor`.
 
 The agents with no install command of their own use the npm route: `npm i -g context-mode`, then `context-mode setup`.

@@ -1,5 +1,7 @@
 # Install context-mode v2 on Codex
 
+> 本页的 Marketplace、npm 和 `setup` 命令适用于上游发行。Pennix 受管版使用 `@pennixrv/context-mode@beta`；安装、更新、Hook 信任和卸载请走 [Pennix Lifecycle 入口](../../README.md#install)，不要叠加安装上游插件。
+
 ## Install
 
 ```sh
