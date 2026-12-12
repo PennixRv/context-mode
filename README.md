@@ -2,7 +2,7 @@
 
 **A free, local plugin for 11 coding agents. It keeps tool output out of your agent's context window and keeps all usage data on your machine. The plugin is free forever.**
 
-Pennix 维护版从上游 `v2.2.1`（`99c5f38b`）合并，受管安装使用 [`@pennixrv/context-mode@beta`](#install)。Pennix 的验收范围是 Linux/WSL 上的 Codex，要求 Node.js 24.15.0 或更高版本。安装、升级、卸载、四类 Hook 及其信任、三个命令 Skill 均由 Pennix Lifecycle 管理。数据保存在 `~/.context-mode`，沿用上游会话日志、数据回收与数据库自愈，旧索引不迁入。小输出可用宿主原生工具，遇到允许回退的故障时可单次回退。下文的通用用法和统计来自上游；维护差异见 [Pennix 架构与集成记录](docs/architecture/pennix-integration.md)。
+Pennix fork：维护版从上游 `v2.2.1`（`99c5f38b`）合并，受管安装使用 [`@pennixrv/context-mode@beta`](#install)。Pennix 的验收范围是 Linux/WSL 上的 Codex，要求 Node.js 24.15.0 或更高版本。安装、升级、卸载、四类 Hook 及其信任、三个命令 Skill 均由 Pennix Lifecycle 管理。数据保存在 `~/.context-mode`，沿用上游会话日志、数据回收与数据库自愈，旧索引不迁入。小输出可用宿主原生工具，遇到允许回退的故障时可单次回退。下文的通用用法和统计来自上游；维护差异见 [Pennix 架构与集成记录](docs/architecture/pennix-integration.md)。
 
 [![npm downloads](https://img.shields.io/npm/dt/context-mode?label=npm%20downloads)](https://www.npmjs.com/package/context-mode) [![GitHub stars](https://img.shields.io/github/stars/mksglu/context-mode?style=flat&color=yellow)](https://github.com/mksglu/context-mode) [![Discord](https://img.shields.io/discord/1478479412700909750?label=Discord&logo=discord&color=5865f2)](https://discord.gg/DCN9jUgN5v) [![License: ELv2](https://img.shields.io/badge/License-ELv2-blue.svg)](LICENSE)
 
@@ -51,13 +51,26 @@ Starred by engineers at these companies: each name is the company field of 2 or 
 
 ## Install
 
-**Pennix 受管安装。** 在 Pennix Lifecycle 中选择 Context Mode 的 Codex 接入，用 `pennix plan` 审阅安装计划，再用 `pennix apply` 执行；已安装时用 `pennix update context-mode` 审阅升级候选。Lifecycle 从 `@pennixrv/context-mode@beta` 选择候选并按锁定版本部署。不带 `@beta` 的 `@pennixrv/context-mode` 解析为 npm 的 `latest`，可能得到旧版；不带作用域的 `context-mode` 和下方 Marketplace 命令使用上游发行。它们不能替代受管安装，也不要与受管配置叠加。用 `context-mode --version` 核对本机程序，再在 Codex 中调用 `ctx_search` 验证实际连接。
+**Pennix 受管安装。** 在 Pennix Lifecycle 中选择 Context Mode 的 Codex 接入，再运行：
 
-**Upstream install instructions:** [Claude Code](#install-claude-code) · [Codex](#install-codex) · [Gemini CLI](#install-gemini) · [Qwen Code](#install-qwen) · [Pi](#install-pi) · [OMP](#install-omp) · [OpenCode](#install-opencode) · [Copilot CLI](#install-copilot-cli) · [Kiro](#install-kiro) · [VS Code](#install-vscode) · [ZCode](#install-zcode)
+```sh
+pennix plan
+pennix apply
+```
+
+已安装时用 `pennix update context-mode` 审阅升级候选。
+Lifecycle 从 `@pennixrv/context-mode@beta` 选择候选并按锁定版本部署。
+不指定渠道时，npm 使用 latest，可能得到旧版。下方是上游安装入口，不与受管配置叠加。
+用 `context-mode --version` 核对本机程序。
+在 Codex 中调用 `ctx_search` 验证实际连接。
+
+Pick your agent: [Claude Code](#install-claude-code) · [Codex](#install-codex) · [Gemini CLI](#install-gemini) · [Qwen Code](#install-qwen) · [Pi](#install-pi) · [OMP](#install-omp) · [OpenCode](#install-opencode) · [Copilot CLI](#install-copilot-cli) · [Kiro](#install-kiro) · [VS Code](#install-vscode) · [ZCode](#install-zcode)
 
 Open its block and copy its own install command. Each block also holds the update, check and remove steps, and the [Install guide](https://contextmode.ai/docs/engine/install?utm_source=github&utm_medium=readme&utm_content=install) walks through them.
 
-The plugin needs Node 24.15.0 or later, from the engines field in [package.json](package.json). On Windows, add Git for Windows: the shell tools run in Git Bash, and doctor checks for it. The upstream npm package and command are both named `context-mode`. Claude Code, Codex, Gemini CLI and Qwen Code install from the GitHub release branch.
+The plugin needs Node 24.15.0 or later, from the engines field in [package.json](package.json). On Windows, add Git for Windows: the shell tools run in Git Bash, and doctor checks for it.
+Upstream contextmode installs as the npm package and command `context-mode`.
+Claude Code, Codex, Gemini CLI and Qwen Code install from the GitHub release branch.
 
 <details id="install-claude-code"><summary><b>Claude Code</b></summary>
 
