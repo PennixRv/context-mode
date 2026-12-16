@@ -127,6 +127,9 @@ const ALLOWED_FILES = [
   "src/adapters/pi.ts", "src/adapters/opencode.ts",
   // The 3 command skills and the release skill (GS5).
   ...ALLOWED_SKILL_FILES,
+  "skills/ctx-stats/agents/openai.yaml",
+  "skills/ctx-doctor/agents/openai.yaml",
+  "skills/ctx-upgrade/agents/openai.yaml",
   ".claude/settings.json",
   // Scripts.
   "scripts/gate.mjs", "scripts/ci-gs4-lint.mjs", "scripts/record-fixtures.mjs", "scripts/ci-install.mjs",

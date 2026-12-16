@@ -19,8 +19,7 @@ Pennix fork：维护版从上游 `v2.2.1`（`99c5f38b`）合并，受管安装�
 
 ## Why
 
-A coding agent reads files, runs commands and fetches pages, and every result goes into its context window.
-The Context Mode plugin runs that work in a local sandbox, keeps the full output in a SQLite index on your machine, and gives the agent the part it asks for.
+A coding agent reads files, runs commands and fetches pages, and every result goes into its context window. The Context Mode plugin runs that work locally, indexes the full output in SQLite, and returns the part the agent asks for.
 
 - **The plugin is free forever.** Use it at home and at work, free of charge, under a source-available license.
 - **Runs on your machine.** The hooks, the sandbox and search run as local processes next to your agent.
@@ -52,21 +51,18 @@ Starred by engineers at these companies: each name is the company field of 2 or 
 ## Install
 
 **Pennix 受管安装。** 在 Pennix Lifecycle 中选择 Context Mode 的 Codex 接入，再运行：
-
 ```sh
 pennix plan
 pennix apply
 ```
 
-已安装时用 `pennix update context-mode` 审阅 `@pennixrv/context-mode@beta` 候选。用 `context-mode --version` 核对本机版本，在 Codex 中调用 `ctx_search` 验证实际连接。`context-mode doctor` 检查磁盘上的配置，不验证实际 MCP 连接或 Hook 执行。
+已安装时用 `pennix update context-mode` 审阅升级候选。
+用 `context-mode --version` 核对本机版本。
+用 `ctx_search` 验证 Codex 实际连接；Doctor 检查磁盘上的配置，不验证连接或 Hook 执行。
 
-Git Marketplace 也提供 `PennixRv/context-mode` 的原生插件；不与同一宿主的 Lifecycle 接入叠加。两个 Pennix 渠道在 Codex 中都只接受显式调用 `ctx-stats`、`ctx-doctor` 和 `ctx-upgrade`。
-
-Upstream [Install guide](https://contextmode.ai/docs/engine/install?utm_source=github&utm_medium=readme&utm_content=install): [Claude Code](#install-claude-code) · [Codex](#install-codex) · [Gemini CLI](#install-gemini) · [Qwen Code](#install-qwen) · [Pi](#install-pi) · [OMP](#install-omp) · [OpenCode](#install-opencode) · [Copilot CLI](#install-copilot-cli) · [Kiro](#install-kiro) · [VS Code](#install-vscode) · [ZCode](#install-zcode)
-
-The plugin needs Node 24.15.0 or later, from the engines field in [package.json](package.json). On Windows, add Git for Windows: the shell tools run in Git Bash, and doctor checks for it.
-Upstream contextmode installs as the npm package and command `context-mode`.
-Claude Code, Codex, Gemini CLI and Qwen Code install from the GitHub release branch.
+Git Marketplace 也提供 `PennixRv/context-mode` 的原生插件；不与同一宿主的 Lifecycle 接入叠加。两个 Pennix 渠道的三个命令 Skill 在 Codex 中均仅显式调用。
+Pick your agent: [Claude Code](#install-claude-code) · [Codex](#install-codex) · [Gemini CLI](#install-gemini) · [Qwen Code](#install-qwen) · [Pi](#install-pi) · [OMP](#install-omp) · [OpenCode](#install-opencode) · [Copilot CLI](#install-copilot-cli) · [Kiro](#install-kiro) · [VS Code](#install-vscode) · [ZCode](#install-zcode)
+The upstream [Install guide](https://contextmode.ai/docs/engine/install?utm_source=github&utm_medium=readme&utm_content=install) covers native setup. The plugin needs Node 24.15.0 or later ([package.json](package.json)); on Windows the shell tools use Git for Windows. Upstream contextmode installs as the npm package and command `context-mode`.
 
 <details id="install-claude-code"><summary><b>Claude Code</b></summary>
 
@@ -604,7 +600,7 @@ Commands in the agent: `/ctx-stats` shows the `ctx_stats` result, `/ctx-doctor` 
 |---|---|---|
 | Fetch of a URL, for `ctx_index` | Your agent asks for a page. The fetch blocks private and link-local addresses, checks each address the host name points to, connects to the address it checked, and checks again at each redirect. | [fetch.ts](src/core/sandbox/fetch.ts) |
 | One read of the npm dist-tags, with `git ls-remote` of the release tags as the fallback | You call the MCP `ctx_doctor` tool to check for a new version; the native CLI doctor only inspects files | [doctor-env.ts](src/core/ops/doctor-env.ts) |
-| `gh issue create` | You explicitly send the debug report. In the Pennix fork, `context-mode upgrade` directs you to Lifecycle without installing anything. | [commands.ts](src/cli/commands.ts) |
+| `gh issue create` | You explicitly send the debug report. In the Pennix fork, `context-mode upgrade` displays the supported Lifecycle route. | [commands.ts](src/cli/commands.ts) |
 | Your agent's own install command, npm or git | You install or update | Your agent |
 
 - The guard test D-PRIVACY-NET-1 in [tests/0008-enforcement.test.mjs](tests/0008-enforcement.test.mjs) scans the source for HTTP clients, sockets, DNS lookups, git network calls and gh or npm spawns. It flags each new call site, so this table stays true.
@@ -614,10 +610,8 @@ Code from `ctx_execute` runs on your host as your user, with your files, your ne
 
 ## Context Mode Gateway
 
-The plugin works on tool output, on your machine, and it is complete on its own. Context Mode Gateway is a separate hosted service with its own account and subscription. It works on every request, across all your agents. Its 11 features, the full list: Context Saving, Recall, Memory, Skills, Search, Session resume, Active Context, Instructions, Protect, Prompt caching, Live and Analytics.
-Add the Gateway when you want savings on every request, memory across sessions and agents, or cost reports for a team. For one project on one machine, the plugin covers the job. The two work together: [Gateway guide](https://contextmode.ai/docs/engine/gateway?utm_source=github&utm_medium=readme&utm_content=gateway).
-Gateway Recall, Search and Session resume run on the Gateway server, across sessions and agents. The plugin's `ctx_search` and `ctx_resume` read the local `context.db` of one project.
-With the Gateway on, your requests pass through its server; the plugin keeps its own data on your machine.
+The plugin works on tool output, on your machine. Context Mode Gateway is a separate hosted service with its own account and subscription. Its 11 features, the full list: Context Saving, Recall, Memory, Skills, Search, Session resume, Active Context, Instructions, Protect, Prompt caching, Live and Analytics.
+Add the Gateway when you want savings on every request, memory across sessions and agents, or team cost reports. Gateway Recall, Search and Session resume run on its server. The plugin's `ctx_search` and `ctx_resume` read the local `context.db`. See the [Gateway guide](https://contextmode.ai/docs/engine/gateway?utm_source=github&utm_medium=readme&utm_content=gateway).
 
 | Product | Runs | Scope | Billing |
 |---|---|---|---|
@@ -635,10 +629,8 @@ Apps: Claude Code, Claude Desktop, Codex, Codex Desktop, T3 Code, OpenCode and P
 
 <a href="docs/assets/readme/gateway/live.mp4"><img src="docs/assets/readme/gateway/live.webp" width="100%" alt="Gateway Live screen during a session: money saved, bytes kept out per request, history kept and sent, and a feed of each request with its cost and saving"></a>
 
-**Live.** One session as it runs: money saved this session, bytes kept out per request, history kept and sent, and a feed of each request with its cost and saving. Click the image for the full video.
-
+**Live.** View the savings, request costs and bytes kept out of each request.
 Docs: [How saving works](https://contextmode.ai/docs/how-saving-works?utm_source=github&utm_medium=readme&utm_content=live)
-
 <table>
 <tr><td width="50%"><a href="docs/assets/readme/gateway/overview.webp"><img src="docs/assets/readme/gateway/overview-1200.webp" alt="Gateway Overview: money saved, AI spend, prompt-cache discount and cost per request over 30 days"></a><br><b>Overview.</b> Your spend and what the Gateway saved, per day, in one view.<br>Docs: <a href="https://contextmode.ai/docs/how-saving-works?utm_source=github&utm_medium=readme&utm_content=overview">How saving works</a></td><td width="50%"><a href="docs/assets/readme/gateway/analytics.webp"><img src="docs/assets/readme/gateway/analytics-1200.webp" alt="Gateway Analytics: saved money over time, split by source"></a><br><b>Analytics.</b> Where each saving comes from: hidden tools, archived old results, large outputs kept in the archive and trimmed context.<br>Docs: <a href="https://contextmode.ai/docs/how-saving-works?utm_source=github&utm_medium=readme&utm_content=analytics">How saving works</a></td></tr>
 <tr><td width="50%"><a href="docs/assets/readme/gateway/spend.webp"><img src="docs/assets/readme/gateway/spend-1200.webp" alt="Gateway Spend: spend per day by model, cost per request and cache hit rate"></a><br><b>Spend.</b> Spend per day and per model, cost per request and the cache hit rate, to help you plan a budget.<br>Docs: <a href="https://contextmode.ai/docs/prompt-caching?utm_source=github&utm_medium=readme&utm_content=spend">Prompt caching</a></td><td width="50%"><a href="docs/assets/readme/gateway/memory.webp"><img src="docs/assets/readme/gateway/memory-top-1200.webp" alt="Gateway Memory: money saved by Recall and searches per day"></a><br><b>Memory.</b> Facts and decisions carry across sessions and agents. The screen shows what Recall saved and how many searches found an answer.<br>Docs: <a href="https://contextmode.ai/docs/memory?utm_source=github&utm_medium=readme&utm_content=memory">Memory</a></td></tr>
@@ -646,6 +638,19 @@ Docs: [How saving works](https://contextmode.ai/docs/how-saving-works?utm_source
 </table>
 
 Numbers in these screens come from the author's own account over 30 days (Oct 3 - Nov 1, 2026), so read them as one account's usage. Click an image for the full size.
+
+```text
+Move this project from Jest to Vitest. Convert every test file, fix the config, run the suite after each batch, and tell me what is left.
+```
+Memory keeps the plan and file list across a long job.
+```text
+Pick up where we stopped yesterday on the Jest to Vitest move. What is done, what is left, and which test was failing?
+```
+Recall brings back previous work in a fresh session.
+```text
+Which date library did we choose on Tuesday, and why did we reject the other two?
+```
+Search finds the answer in past sessions.
 
 <details>
 <summary>Gateway features, from contextmode.ai/docs</summary>
@@ -674,8 +679,7 @@ Gateway only: its cost against Claude Code alone, Claude Opus 5.5, mean dollars 
 - Long Claude Code session, 200K window (2026-10-03/04): mean cost per session $4.8627 to $3.0353 (-37.6% in dollars, mean of 3 pairs). [ab.json](https://contextmode.ai/benchmarks/recall/200k-r2/ab.json?utm_source=github&utm_medium=readme&utm_content=bench)
 - We fixed the rules before each run: [contextmode.ai/docs/benchmarks](https://contextmode.ai/docs/benchmarks?utm_source=github&utm_medium=readme&utm_content=bench).
 
-The Gateway routes to Anthropic and OpenAI. The Gateway sends your requests to its server on the way to the model. It keeps a searchable record of your sessions for Recall and Search, and masks secrets and e-mail addresses when it reads archived output back. Its privacy page is at [contextmode.ai/privacy](https://contextmode.ai/privacy?utm_source=github&utm_medium=readme&utm_content=privacy).
-Keep your agent's own sandbox on next to Protect.
+The Gateway routes to Anthropic and OpenAI. The Gateway sends your requests to its server on the way to the model. It keeps a searchable session record and masks secrets and email addresses when reading archived output. See [Gateway privacy](https://contextmode.ai/privacy?utm_source=github&utm_medium=readme&utm_content=privacy) and keep the agent's own sandbox on when using Protect.
 
 ## License
 
@@ -685,8 +689,6 @@ The license keeps three uses for the licensor:
 1. Offering the software to others as a hosted or managed service that gives them a large part of its features.
 2. Moving, changing, turning off or getting around the license key functions, or removing or hiding what the license key protects.
 3. Changing, removing or hiding the licensor's license, copyright or other notices.
-
-We chose ELv2 so the source stays open to all and the hosted service stays with the project.
 
 ## Community
 
