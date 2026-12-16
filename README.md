@@ -58,15 +58,11 @@ pennix plan
 pennix apply
 ```
 
-已安装时用 `pennix update context-mode` 审阅升级候选。
-Lifecycle 从 `@pennixrv/context-mode@beta` 选择候选并按锁定版本部署。
-不指定渠道时，npm 使用 latest，可能得到旧版。下方是上游安装入口，不与受管配置叠加。
-用 `context-mode --version` 核对本机程序。
-在 Codex 中调用 `ctx_search` 验证实际连接。
+已安装时用 `pennix update context-mode` 审阅 `@pennixrv/context-mode@beta` 候选。用 `context-mode --version` 核对本机版本，在 Codex 中调用 `ctx_search` 验证实际连接。`context-mode doctor` 检查磁盘上的配置，不验证实际 MCP 连接或 Hook 执行。
 
-Pick your agent: [Claude Code](#install-claude-code) · [Codex](#install-codex) · [Gemini CLI](#install-gemini) · [Qwen Code](#install-qwen) · [Pi](#install-pi) · [OMP](#install-omp) · [OpenCode](#install-opencode) · [Copilot CLI](#install-copilot-cli) · [Kiro](#install-kiro) · [VS Code](#install-vscode) · [ZCode](#install-zcode)
+Git Marketplace 也提供 `PennixRv/context-mode` 的原生插件；不与同一宿主的 Lifecycle 接入叠加。两个 Pennix 渠道在 Codex 中都只接受显式调用 `ctx-stats`、`ctx-doctor` 和 `ctx-upgrade`。
 
-Open its block and copy its own install command. Each block also holds the update, check and remove steps, and the [Install guide](https://contextmode.ai/docs/engine/install?utm_source=github&utm_medium=readme&utm_content=install) walks through them.
+Upstream [Install guide](https://contextmode.ai/docs/engine/install?utm_source=github&utm_medium=readme&utm_content=install): [Claude Code](#install-claude-code) · [Codex](#install-codex) · [Gemini CLI](#install-gemini) · [Qwen Code](#install-qwen) · [Pi](#install-pi) · [OMP](#install-omp) · [OpenCode](#install-opencode) · [Copilot CLI](#install-copilot-cli) · [Kiro](#install-kiro) · [VS Code](#install-vscode) · [ZCode](#install-zcode)
 
 The plugin needs Node 24.15.0 or later, from the engines field in [package.json](package.json). On Windows, add Git for Windows: the shell tools run in Git Bash, and doctor checks for it.
 Upstream contextmode installs as the npm package and command `context-mode`.
@@ -608,7 +604,7 @@ Commands in the agent: `/ctx-stats` shows the `ctx_stats` result, `/ctx-doctor` 
 |---|---|---|
 | Fetch of a URL, for `ctx_index` | Your agent asks for a page. The fetch blocks private and link-local addresses, checks each address the host name points to, connects to the address it checked, and checks again at each redirect. | [fetch.ts](src/core/sandbox/fetch.ts) |
 | One read of the npm dist-tags, with `git ls-remote` of the release tags as the fallback | You call the MCP `ctx_doctor` tool to check for a new version; the native CLI doctor only inspects files | [doctor-env.ts](src/core/ops/doctor-env.ts) |
-| `npm i -g context-mode`, or `gh issue create` | You run `context-mode upgrade`, or you press a key to send the debug report | [commands.ts](src/cli/commands.ts) |
+| `gh issue create` | You explicitly send the debug report. In the Pennix fork, `context-mode upgrade` directs you to Lifecycle without installing anything. | [commands.ts](src/cli/commands.ts) |
 | Your agent's own install command, npm or git | You install or update | Your agent |
 
 - The guard test D-PRIVACY-NET-1 in [tests/0008-enforcement.test.mjs](tests/0008-enforcement.test.mjs) scans the source for HTTP clients, sockets, DNS lookups, git network calls and gh or npm spawns. It flags each new call site, so this table stays true.
@@ -650,20 +646,6 @@ Docs: [How saving works](https://contextmode.ai/docs/how-saving-works?utm_source
 </table>
 
 Numbers in these screens come from the author's own account over 30 days (Oct 3 - Nov 1, 2026), so read them as one account's usage. Click an image for the full size.
-
-Three prompts to try with the Gateway on. The line under each one names the feature it shows.
-```text
-Move this project from Jest to Vitest. Convert every test file, fix the config, run the suite after each batch, and tell me what is left.
-```
-Memory keeps the plan and the file list across a long job.
-```text
-Pick up where we stopped yesterday on the Jest to Vitest move. What is done, what is left, and which test was failing?
-```
-Recall brings back yesterday's work in a fresh session.
-```text
-Which date library did we choose on Tuesday, and why did we reject the other two?
-```
-Search finds the answer in past sessions.
 
 <details>
 <summary>Gateway features, from contextmode.ai/docs</summary>

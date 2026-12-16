@@ -13,6 +13,7 @@ function prefixToolNames(text, prefix) {
   return out;
 }
 var OUTPUT_CAP = 16384;
+var PROCESS_OUTPUT_CAP = 16 * 1024 * 1024;
 var INDEX_WRITE_CHUNK = 1048576;
 var REPLACE_TRIGGER_BYTES_DEFAULT = 4096;
 var REPLACE_TRIGGER_ENV = "CTX_REPLACE_TRIGGER_BYTES";
@@ -191,6 +192,7 @@ var EXEC_LANGUAGES = Object.freeze(["shell", "powershell", "javascript", "typesc
 var SHELL_FAMILY = Object.freeze(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 var PATHEXT_DEFAULT = ".COM;.EXE;.BAT;.CMD";
 var SOURCE_LABEL_MAX_CHARS = 80;
+var CANCELLED_LINE = "Cancelled.";
 var PLAIN_OUTPUT_ENV = Object.freeze({ NO_COLOR: "1", FORCE_COLOR: "0" });
 var RUN_USAGE_LINE = "Usage: run.mjs <base64>";
 var SEARCH_USAGE_LINE = "Usage: search.mjs <source-id> <terms> [project-dir]";
@@ -201,7 +203,7 @@ var RUN_MORE_PREFIX = "more: node ";
 var SEARCH_WRAPPER_FILE = "search.mjs";
 var RUN_WRAPPER_AGENT = "claude-code";
 var RUN_SESSION_PREFIX = "mcp:";
-var HOST_SESSION_ENV = Object.freeze({ "claude-code": "CLAUDE_CODE_SESSION_ID" });
+var HOST_SESSION_ENV = Object.freeze({ "claude-code": "CLAUDE_CODE_SESSION_ID", "copilot-cli": "COPILOT_AGENT_SESSION_ID" });
 var NODE_MIN = "24.15.0";
 var DATA_ROOT = "~/.context-mode";
 var DATA_DIR_ENV = "CONTEXT_MODE_DATA_DIR";
@@ -333,7 +335,7 @@ var STATS_WAYS = Object.freeze([
 ]);
 var STATS_INDEX_TOOLS = Object.freeze(["ctx_index", "ctx_search"]);
 var PURGE_SCOPES = Object.freeze(["session", "source", "project"]);
-var RELEASE_REPO_URL = "https://github.com/mksglu/context-mode.git";
+var RELEASE_REPO_URL = "https://github.com/PennixRv/context-mode.git";
 var DOCTOR_CHECK_ORDER = Object.freeze(["D1", "D2", "D3", "D4", "D5", "D5b", "D6", "D7", "D8", "D9", "D10", "D11"]);
 var DOCTOR_LABEL = Object.freeze({
   D1: "version",
@@ -871,7 +873,9 @@ function decode2(raw) {
     const p = raw;
     return { event: STOP_EVENT, agent: "codex", sessionId: String(p.session_id ?? ""), cwd: String(p.cwd ?? "") };
   }
-  return decodeClaudeShape(raw, "codex", TOOL_NAME_PREFIX2, CODEX_SOURCES);
+  const ev = decodeClaudeShape(raw, "codex", TOOL_NAME_PREFIX2, CODEX_SOURCES);
+  if (ev.event === "PostToolUse" && ev.tool?.canonicalName === "Bash" && ev.result !== void 0 && typeof raw.tool_response === "string") ev.result.outcomeKnown = false;
+  return ev;
 }
 function encode2(ev, d, _extra) {
   if (ev.event === STOP_EVENT) return EMPTY;
@@ -1147,7 +1151,7 @@ function encode5(ev, d, _extra) {
       };
     case "replace":
       if (ev.event !== "PostToolUse") return EMPTY3;
-      return { stdout: JSON.stringify({ modifiedResult: { resultType: RESULT_SUCCESS, textResultForLlm: d.output } }), exitCode: 0 };
+      return { stdout: JSON.stringify({ modifiedResult: { resultType: ev.result?.isError === true ? "failure" : RESULT_SUCCESS, textResultForLlm: d.output } }), exitCode: 0 };
   }
 }
 
@@ -1531,8 +1535,8 @@ var ADAPTERS = Object.freeze([
     hookTimeoutMs: HOOK_TIMEOUT_MS,
     denyChannel: "deny-reason",
     hookChannel: { kind: "home-file", path: ".codex/hooks.json" },
-    skillChannel: { kind: "home-dir", path: ".codex/skills" },
-    // ADR-0020
+    skillChannel: { kind: "home-dir", path: ".agents/skills" },
+    // Shared user discovery; config and hooks still follow CODEX_HOME.
     decode: decode2,
     encode: encode2
   },
@@ -1735,11 +1739,12 @@ var ERROR_TEXT = Object.freeze({
   NODE_TOO_OLD: "Context Mode needs Node 24.15.0 or newer; you have <v>. Fix: nvm install 24, or install it from https://nodejs.org.",
   // #1328 D-NODE-OLD-1
   NO_SQLITE: "node:sqlite failed to load. Fix: run ctx_doctor.",
-  DB_GONE: "context.db is gone and its WAL file is still in place. Fix: run ctx_doctor once; it keeps the WAL file in a dated folder and starts a new index.",
-  // D-ORPHAN-WAL-1
+  DB_GONE: "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/architecture/database-recovery.md; do not start a new index over them.",
+  // D19
   NO_PROJECT: "Project source <kind> is missing. Fix: run ctx_doctor.",
   UNKNOWN_FIELD: 'Unknown field "<f>". Fix: use "queries".',
   TIMEOUT: "Timed out after <ms> ms. Fix: pass background: true.",
+  OUTPUT_LIMIT: "Output exceeded <bytes> bytes; the command was stopped and captured output is incomplete. Fix: filter output in the command or read in bounded pages.",
   NO_GIT_BASH: "Git Bash not found. Fix: install Git for Windows.",
   // D-VT-WINBASH-1
   NO_RUNTIME: "No <lang> runtime on PATH. Fix: install it or pick another language.",
@@ -3702,22 +3707,30 @@ function ftsInsert(db, src, chunks) {
   return id;
 }
 function reserveSource(db, src, chunks) {
-  let total = 0;
-  for (const c of chunks) total += c.bytes;
-  return withWrite(db, (h) => {
-    const row = h.raw.prepare(INSERT_SOURCE).get({
-      session_id: src.sessionId,
-      worktree: src.worktree,
-      agent: src.agent,
-      kind: src.kind,
-      label: src.label,
-      bytes_total: total,
-      chunk_count: chunks.length,
-      created_ts: src.createdAt,
-      created_at: new Date(src.createdAt).toISOString()
-    });
-    return Number(row.id);
+  return withWrite(db, (h) => insertSourceRow(h, src, chunks));
+}
+function insertSourceRow(db, src, chunks) {
+  const row = db.raw.prepare(INSERT_SOURCE).get({
+    session_id: src.sessionId,
+    worktree: src.worktree,
+    agent: src.agent,
+    kind: src.kind,
+    label: src.label,
+    bytes_total: chunks.reduce((sum, c) => sum + c.bytes, 0),
+    chunk_count: chunks.length,
+    created_ts: src.createdAt,
+    created_at: new Date(src.createdAt).toISOString()
   });
+  return Number(row.id);
+}
+function writeChunkRows(db, id, src, chunks) {
+  const ins = db.raw.prepare(INSERT_CHUNK);
+  const tri = db.raw.prepare(INSERT_TRI);
+  for (const c of chunks) {
+    const title = c.title ?? "";
+    const rid = ins.run(id, src.sessionId, src.worktree, src.agent, c.ord, c.text, title).lastInsertRowid;
+    tri.run(rid, c.text, title);
+  }
 }
 function insertChunks(db, id, src, chunks) {
   const batches = [];
@@ -3734,15 +3747,7 @@ function insertChunks(db, id, src, chunks) {
   }
   if (batch.length > 0) batches.push(batch);
   for (const rows of batches) {
-    withWrite(db, (h) => {
-      const ins = h.raw.prepare(INSERT_CHUNK);
-      const tri = h.raw.prepare(INSERT_TRI);
-      for (const c of rows) {
-        const title = c.title ?? "";
-        const rid = ins.run(id, src.sessionId, src.worktree, src.agent, c.ord, c.text, title).lastInsertRowid;
-        tri.run(rid, c.text, title);
-      }
-    });
+    withWrite(db, (h) => writeChunkRows(h, id, src, rows));
   }
 }
 function toMatch(q) {
@@ -3770,6 +3775,7 @@ var TL_EVENTS = `
 WITH e AS (
   SELECT seq, kind, key, path, body, created_at FROM events
   WHERE created_at > :after${TL_SCOPE}
+    AND :source_id IS NULL
     AND (:source IS NULL OR kind = :source)
 )
 SELECT seq, kind, key, path, body, created_at FROM e
@@ -3779,6 +3785,7 @@ var TL_SOURCES = `
 WITH s AS (
   SELECT id, label, created_ts FROM sources
   WHERE created_ts > :after${TL_SCOPE}
+    AND (:source_id IS NULL OR id = :source_id)
     AND (:source IS NULL OR label = :source)
     AND label <> :reserved
 )
@@ -3786,8 +3793,9 @@ SELECT id, label, created_ts FROM s
 WHERE created_ts <= IFNULL((SELECT created_ts FROM s ORDER BY created_ts, id LIMIT 1 OFFSET :off), created_ts)
 ORDER BY created_ts ASC, id ASC`;
 var TL_MORE = `
-SELECT EXISTS(SELECT 1 FROM events WHERE created_at > :after${TL_SCOPE} AND (:source IS NULL OR kind = :source))
+SELECT EXISTS(SELECT 1 FROM events WHERE created_at > :after${TL_SCOPE} AND :source_id IS NULL AND (:source IS NULL OR kind = :source))
     OR EXISTS(SELECT 1 FROM sources WHERE created_ts > :after${TL_SCOPE} AND (:source IS NULL OR label = :source)
+                 AND (:source_id IS NULL OR id = :source_id)
                  AND label <> :reserved) AS more`;
 var RANK_DDL = `CREATE VIRTUAL TABLE r USING fts5(body, ${FTS_TOKENIZE}, content='')`;
 var RANK_INSERT = "INSERT INTO r(rowid, body) VALUES (?, ?)";
@@ -5527,16 +5535,16 @@ function matchesAnyDenyPattern(text, patterns, subject = BASH_SUBJECT) {
 // src/prompt/_generated.ts
 var TOOL_DESCRIPTIONS = Object.freeze({
   ctx_execute: 'Example: `ctx_execute({language:"shell",code:"git log --oneline -5"})`. Required: language, code.\nWrite code that prints only the answer, not the raw data. Runs code in a sandboxed subprocess in the project directory (shell, powershell, javascript, typescript, python, or another runtime on PATH); only what the code prints comes back. For a large file, set `file` to its local path: the code gets it in the CTX_FILE environment variable. Set `intent` when output may be large: the matching sections come back and the full output is indexed for ctx_search. `timeoutMs` defaults to and caps at 600000; then the whole process tree is killed.',
-  ctx_batch: 'Example: `ctx_batch({commands:["git log --oneline -5"],queries:["recent changes"]})`. Required: commands, queries.\nRuns several shell commands, then answers several search queries over their combined output, in one call. Use it to collect facts from more than one command at once, for example test results plus recent commits, when you need specific answers rather than the full text. Returns the matching sections and a one-line footer.',
+  ctx_batch: 'Example: `ctx_batch({commands:["git log --oneline -5"],queries:["recent changes"]})`. Required: commands, queries.\nRuns shell commands in order and searches their combined output. Returns each command\'s exit or stop status, a batch summary and selected sections; long status lists have a source pointer. Normal nonzero exits continue: judge each command\'s meaning, including no matches. Mixed or incomplete results remain unknown in recovery. Use it for several facts when full text is unnecessary. Follow source pointers for omitted output; a final exit 0 does not prove earlier commands succeeded.\n',
   ctx_index: 'Example: `ctx_index({path:"docs/api.md"})`. Required: one of path, content, url.\nStores content so it can be searched later: a local file or folder (nested .gitignore files are respected), raw text, or a URL, which is fetched and converted to Markdown. Use it for documentation or large files you will query more than once, then use ctx_search instead of reading the content again. Returns the source label and how many chunks were stored.',
-  ctx_search: 'Example: `ctx_search({queries:["auth middleware"]})`. Required: queries.\nSearches content stored with ctx_index and earlier sandbox output in this project. Memory files such as AGENTS.md are searched too. Pass several queries in one call. By default it searches the current worktree; set `scope` to `project` for all worktrees or `session` for this session only. Results from the current session rank first, then by relevance, ranked with measurably better recall than plain keyword search. Set `sort` to `timeline` for oldest-first order across this session, prior sessions and memory, paged with `after`; `offset` is for relevance order only. Set `source` to `decision` to search only rows where the user answered a question. Every hit names its source. When nothing matches, the reply states the scope and how many sources are indexed.',
+  ctx_search: 'Example: `ctx_search({queries:["auth middleware"]})`. Required: queries.\nSearches indexed content, earlier sandbox output and memory files. Pass several queries in one call. Defaults to the current worktree; set scope to project for all worktrees or session for this session. Current-session results rank first, then relevance. Set sort to timeline with after for oldest first; offset pages relevance results. Set source to decision for user answers. A named source with no query matches explicitly returns chunks by position as a fallback, not matching evidence. Unknown sources return no hits. Follow paging pointers for omitted text.\n',
   ctx_resume: "Example: `ctx_resume({})`. Required: none.\nReturns a summary of up to 2 KB for this session: the last task and user request, files changed, open errors, and search terms for ctx_search. A large row is shown as a pointer line instead of its full text; call `ctx_resume(seq: N)` with that line's number to read the full row. Call it with no `seq` to get the state block on demand. Use it after the conversation was compacted or resumed, before you repeat earlier work.",
   ctx_stats: "Example: `ctx_stats({})`. Required: none.\nReports the bytes context-mode kept out of the chat: a text report (bars, per tool, per agent) and a Markdown table. Show the text block to the user unchanged, in a code block. Use it when the user asks what it saved.",
-  ctx_doctor: "Example: `ctx_doctor({})`. Required: none.\nChecks this context-mode install and reports a table with one row per check: version, Node and node:sqlite, host config and hooks for this agent, MCP connection, project and worktree, database health, index contents, and hook timing. Each failed row names its cause, the fix and a docs link. Use it when the user asks whether context-mode works, or after a context-mode error. Run each Fix first, then call ctx_doctor again. If a FAIL stays, show the user the report file it names (it holds paths and environment details) and ask before you run the printed gh issue command.\n",
-  ctx_upgrade: "Example: `ctx_upgrade({})`. Required: none.\nUpdates context-mode to the latest release for this agent and rewrites only context-mode's own entries in the host config. User entries and user settings such as hook timeouts are kept, and old entries are erased. Returns a table of what changed and whether a restart is needed. Use it only when the user asks to update context-mode.",
-  ctx_purge: 'Example: `ctx_purge({source:"old-docs"})`. Required: one of session, source, project.\nDeletes stored data: one session, one indexed source, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data.'
+  ctx_doctor: "Example: `ctx_doctor({})`. Required: none.\nChecks version, Node/SQLite, host config, hooks, MCP, project, database, index and timing. Can repair indexes inside a verified SQLite transaction, write reports and index large reports. Failed repair or unknown ownership retains the database/WAL/SHM for offline recovery; never replaces the database or creates an empty fallback. For strictly read-only checks use the native `context-mode doctor` CLI and pass your actual host to `--agents`. List failed rows and fixes; run only actions already authorized for their owner. Pennix Lifecycle owns installation, updates and removal. Reports contain paths and environment details: show the report and obtain approval before sending a GitHub issue.\n",
+  ctx_upgrade: "Example: `ctx_upgrade({})`. Required: none.\nShows the Pennix Lifecycle owner route for installing, updating or removing context-mode. This tool changes no configuration or package files. Use pennix-component-lifecycle for the native owner plan; ctx_doctor remains available and can perform upstream database self-healing.\n",
+  ctx_purge: 'Example: `ctx_purge({source:"old-docs"})`. Required: one of session, source, project.\nDeletes stored data: session clears only that session\'s event log and retains indexed content; source deletes one exact indexed source (use its short handle; ambiguous labels are rejected); project deletes all stored events and indexed sources for this project. This cannot be undone. Use it only when the user asks to forget or reset data.\n'
 });
-var READ_DENY_TEMPLATE = 'context-mode: {size}-byte file, over the one-read limit. Run ctx_execute(language, code, file="{path}") and print only the answer.';
+var READ_DENY_TEMPLATE = 'context-mode: {size}-byte read over cap. Analyze: ctx_execute(language, code, file="{path}"); required full text: read in pages.';
 var READ_DENY_RANGE_TEMPLATE = `context-mode: {size}-byte file, over the one-read limit. Read "{path}" in parts with offset and limit, or sed -n '1,200p'.`;
 
 // src/core/policy/read-deny.ts
@@ -6184,8 +6192,9 @@ function git(dir, args) {
   return r.stdout.split("\n").filter((l) => l !== "");
 }
 function containmentRootOf(dir, commonDir) {
-  const repoDir = basename2(commonDir) === GIT_DIR_NAME ? dirname3(commonDir) : commonDir;
-  const worktrees = git(dir, ["worktree", "list", "--porcelain"]).filter((l) => l.startsWith(GIT_WORKTREE_LINE_PREFIX)).map((l) => l.slice(GIT_WORKTREE_LINE_PREFIX.length));
+  const configuredWorktree = git(dir, ["config", "--get", "--default", "", "core.worktree"])[0];
+  const repoDir = configuredWorktree ? realpathSync3.native(resolve6(commonDir, configuredWorktree)) : basename2(commonDir) === GIT_DIR_NAME ? dirname3(commonDir) : commonDir;
+  const worktrees = git(dir, ["worktree", "list", "--porcelain"]).filter((l) => l.startsWith(GIT_WORKTREE_LINE_PREFIX)).map((l) => l.slice(GIT_WORKTREE_LINE_PREFIX.length)).map((worktree) => configuredWorktree && worktree === commonDir ? repoDir : worktree);
   return commonRoot([dirname3(repoDir), ...worktrees]);
 }
 function resolveProject(agent, src) {
@@ -6364,6 +6373,7 @@ function noRuntimeError(lang) {
 // src/core/sandbox/spawn.ts
 import { spawn as spawn2 } from "node:child_process";
 import path2 from "node:path";
+import { StringDecoder as StringDecoder2 } from "node:string_decoder";
 
 // src/core/sandbox/kill.ts
 import { spawn } from "node:child_process";
@@ -6390,6 +6400,12 @@ function killTree(pid) {
 
 // src/core/sandbox/spawn.ts
 var NOT_STARTED = Object.freeze({ stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode: null, killed: null });
+function capturedOutput(r) {
+  const limited = r.killed === "output_limit" || r.outputLimited === true;
+  const decode12 = (buffer) => limited ? new StringDecoder2("utf8").write(buffer) : buffer.toString("utf8");
+  const stdout = decode12(r.stdout);
+  return stdout + (r.stderr.length === 0 ? "" : (stdout === "" || stdout.endsWith("\n") ? "" : "\n") + "[stderr]\n" + decode12(r.stderr)) + (limited && r.killed !== "output_limit" ? "\n[output capture limit reached; incomplete]" : "");
+}
 function startArgv(argv) {
   if (process.platform !== "win32" || path2.extname(argv[0]) !== "") return argv;
   const sh = findRuntime("shell");
@@ -6418,6 +6434,8 @@ function runProcess(argv, o) {
     const stdoutChunks = [];
     const stderrChunks = [];
     let killedBy = null;
+    let capturedBytes = 0;
+    let outputLimited = false;
     let settled = false;
     let held = false;
     let exited = false;
@@ -6452,6 +6470,7 @@ function runProcess(argv, o) {
         stderr: Buffer.concat(stderrChunks),
         exitCode,
         killed: killedBy,
+        ...outputLimited ? { outputLimited: true } : {},
         ...held ? { held: true } : {}
       });
     };
@@ -6474,14 +6493,24 @@ function runProcess(argv, o) {
       clearTimeout(graceTimer);
       graceTimer = setTimeout(finishHeld, PIPE_EOF_GRACE_MS);
     };
-    child.stdout.on("data", (chunk) => {
-      stdoutChunks.push(chunk);
+    const capture = (chunks, chunk) => {
+      if (outputLimited) return;
+      const left = PROCESS_OUTPUT_CAP - capturedBytes;
+      const kept = chunk.length <= left ? chunk : Buffer.from(chunk.subarray(0, left));
+      if (kept.length > 0) {
+        chunks.push(kept);
+        capturedBytes += kept.length;
+      }
+      if (chunk.length > left) {
+        outputLimited = true;
+        if (killedBy === null) killedBy = "output_limit";
+        clearTimeout(timer);
+        kill();
+      }
       bump();
-    });
-    child.stderr.on("data", (chunk) => {
-      stderrChunks.push(chunk);
-      bump();
-    });
+    };
+    child.stdout.on("data", (chunk) => capture(stdoutChunks, chunk));
+    child.stderr.on("data", (chunk) => capture(stderrChunks, chunk));
     child.on("close", (code) => settle(code));
     child.on("exit", () => {
       if (settled) return;
@@ -6918,11 +6947,12 @@ async function runWrapperMain(argv, env) {
       signal: new AbortController().signal,
       timeoutMs: EXEC_TIMEOUT_MS
     });
-    if (r.killed === "timeout") return exit(RUN_TIMEOUT_EXIT, new CtxError("TIMEOUT", { ms: EXEC_TIMEOUT_MS }).toLine() + "\n", "");
-    if (r.exitCode === null) throw new CtxError("SPAWN_FAILED", { detail: runtime + " gave no exit code in " + cwd });
-    const exitCode = r.exitCode;
-    const combined = r.stdout.toString("utf8") + (exitCode !== 0 ? r.stderr.toString("utf8") : "");
-    const head2 = "exit " + exitCode + " \xB7 " + bytes(combined) + " B";
+    const stopped = r.killed === "timeout" ? new CtxError("TIMEOUT", { ms: EXEC_TIMEOUT_MS }).toLine() : r.killed === "output_limit" ? new CtxError("OUTPUT_LIMIT", { bytes: PROCESS_OUTPUT_CAP }).toLine() : r.killed === "cancel" ? CANCELLED_LINE : null;
+    if (r.exitCode === null && stopped === null) throw new CtxError("SPAWN_FAILED", { detail: runtime + " gave no exit code in " + cwd });
+    const exitCode = stopped === null ? r.exitCode : r.killed === "timeout" ? RUN_TIMEOUT_EXIT : RUN_FAIL_EXIT;
+    const combined = capturedOutput(r);
+    if (stopped !== null && combined === "") return exit(exitCode, stopped + "\n", "");
+    const head2 = stopped === null ? "exit " + exitCode + " \xB7 " + (r.stdout.length + r.stderr.length) + " B" : stopped + "\ncommand incomplete";
     const db = await openDb(project);
     let text;
     try {

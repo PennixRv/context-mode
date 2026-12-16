@@ -110,6 +110,11 @@ describe("ADR-0018 build: release-out tree", () => {
       }
       assert.ok(readFileSync(path.join(out, dir, "ctx-stats", "SKILL.md"), "utf8").includes("Call the " + stats + " tool"), id + " names " + stats);
     }
+    for (const s of SKILLS) {
+      const policy = path.join(s, "agents", "openai.yaml");
+      assert.equal(readFileSync(path.join(out, "codex", "skills", policy), "utf8"), "policy:\n  allow_implicit_invocation: false\n", s);
+      assert.equal(existsSync(path.join(out, "skills", policy)), false, "Codex-only metadata");
+    }
   });
 
   test("[M6] build/hashes-last: SHA256SUMS lists every other file in the tree with its sha256", (t) => {

@@ -1,6 +1,6 @@
 Usage: context-mode doctor [options]
 
-Check each agent: config entry, old context-mode entries, MCP handshake, one hook call. Changes nothing.
+Inspect each agent's recorded configuration, old entries and local integration files. This read-only command does not exercise a live MCP handshake or hook.
 Never offers or runs repair. Installation fixes require Pennix Lifecycle (pennix-component-lifecycle).
 
 Options:

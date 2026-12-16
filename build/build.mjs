@@ -291,6 +291,12 @@ function copySkills(outDir) {
       const dest = path.join(outDir, dir, name, SKILL_FILE);
       mkdirSync(path.dirname(dest), { recursive: true });
       writeFileSync(dest, renderSkill(readFileSync(src, "utf8"), prefixes));
+      if (id === "codex") {
+        const policy = path.join("agents", "openai.yaml");
+        const target = path.join(path.dirname(dest), policy);
+        mkdirSync(path.dirname(target), { recursive: true });
+        copyFileSync(path.join(path.dirname(src), policy), target);
+      }
     }
   }
 }
