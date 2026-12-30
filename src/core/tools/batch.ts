@@ -1,5 +1,6 @@
-// impl/04 §3 (ctx_batch), A13-A16; PRD §8 ("queries search the whole session scope; an identical
-// chunk returned twice inside one batch call is deduped"); DECISIONS-r3 Q8 (one timeout bounds the
+// impl/04 §3 (ctx_batch), A13-A16; current queries are scoped to this call's output, with
+// deduplication inside one reply. Historical output remains available through ctx_search.
+// DECISIONS-r3 Q8 (one timeout bounds the
 // whole handler, batch included: #947); TECH-SPEC §5 runPool row (#915, #932); DEVIATIONS D-M2-2
 // (journal facts), D-M2-4 (no run-wrapper in M2), D-M2-6 (whole chunks, capBytes is a final bound),
 // D-M2-T11-1, D-M2-R4-1 (ingest byte budget, #961).
@@ -181,17 +182,15 @@ function answer(db: DbHandle, ctx: ToolContext, ownIds: number[], queries: strin
   const lines: string[] = [];
   for (const [qi, q] of queries.entries()) {
     if (ctx.signal.aborted) break;
-    // Step 6, A15: this call's own sources first (by id: D-BATCH-OWN-SOURCE-1); the whole session scope
-    // only when that is empty.
-    let hits = ownIds.length === 0 ? [] : ftsQuery(db, q, "session", ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, 0, undefined, ownIds);
-    if (hits.length === 0) hits = ftsQuery(db, q, "session", ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, 0);
+    // No historical fallback: a miss must not make an old result look like this command's output.
+    const hits = ownIds.length === 0 ? [] : ftsQuery(db, q, "session", ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, 0, undefined, ownIds);
     const head = "## " + (bytes(q) > ECHO_MAX_BYTES ? "query " + (qi + 1) : q); // D-NO-LOSSY-CUT-2: a long query is named by position
     let used = bytes(head) + 1;
     const body: string[] = [];
     for (const h of hits) {
       const key = chunkKey(h.sourceId, h.ord);
       if (seen.has(key)) continue;
-      // Own chunks are shown whole; a session hit from another source is the store's snippet.
+      // Own chunks are shown whole.
       const text = own.get(key) ?? h.snippet;
       if (text === "") { seen.add(key); continue; } // a block with no output: its marker only
       const cost = bytes(text) + 1;

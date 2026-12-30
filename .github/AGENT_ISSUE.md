@@ -1,5 +1,18 @@
 # Filing a context-mode issue (for coding agents)
 
+## Pennix受管发行先分流
+
+先核当前发行及问题owner。本文的原生上游安装、`next`试装、完整报告及公开Issue流程是上游
+贡献背景，不是Pennix受管目标的自动维护指令；受管安装／升级／移除沿Lifecycle。
+只读诊断使用`context-mode doctor --agents <实际宿主>`；MCP `ctx_doctor`可能修复索引、
+写报告及索引报告，须先有相应授权。它不等于原生CLI的只读路径，也不能用上游版本的行为
+断言当前fork做了相同操作。
+
+诊断、联网查询版本／搜索Issue、执行Fix、隔离复现安装和发送报告分别核对既有授权。
+不要为了报告先执行所有Fix，也不因展示后获准发送而追认之前的修改。先向用户展示失败项、
+具体影响及拟发送正文，去除秘密、私人内容和非必要环境标识；仅在明确接收方及内容已获准后发送。
+已有相同授权不重复索取，未获准动作只暂停其依赖，其他诊断可继续。
+
 Your user asked you to report a context-mode problem. Write the issue so a maintainer's agent can replay it in one pass: the facts, the smallest repro from a fresh project, the exact output, and the cause when you found it. Follow the rules below in order. A GitHub Action scores every new issue against them, labels it `repro-ready` or `needs-info`, and keeps one comment with a checklist of what is still missing. Edit the issue body to fill that checklist; the comment updates itself.
 
 One person maintains context-mode for 11 agents on 3 operating systems. A fix starts from the doctor report and a repro that runs in a fresh directory.
@@ -10,9 +23,9 @@ Security problems go to https://github.com/mksglu/context-mode/security/advisori
 
 Follow every rule. Each one names a fact the maintainer needs to replay the bug.
 
-1. Search for the same problem first: `gh issue list -R mksglu/context-mode --state all --search "<check id or error>"`. When one matches, add your facts there as a comment.
+1. Search for the same problem at the approved recipient first; read or comment only within the corresponding authorization.
 2. File one bug per issue.
-3. Call the `ctx_doctor` tool and paste its full output unchanged in the `ctx-report` field.
+3. Use the authorized diagnostic route: `ctx_doctor` can repair and write reports; put reviewed, redacted details in the `ctx-report` field.
 4. Give the versions: context-mode, the agent, the OS and arch, and Node.
 5. Write numbered repro steps that start from a fresh project (`mktemp -d`) and the agent's own install command.
 6. Give the exact command and its exact output in a fenced code block.
@@ -20,7 +33,13 @@ Follow every rule. Each one names a fact the maintainer needs to replay the bug.
 8. Name the source file and line when you found the cause.
 9. Replace every secret with `<masked>` and the home folder with `~` before you send.
 
-Fast path: when a `ctx_doctor` row FAILs, ctx_doctor writes the whole issue body to `~/.context-mode/reports/doctor-<utc>.md` and prints a ready `gh issue create --repo mksglu/context-mode ... --body-file <that file>` line, a link to the form `.github/ISSUE_TEMPLATE/agent-report.yml`, and a `Rules:` link to this page. The file already holds every section of the form: the doctor table, versions, install route, config entries, hook errors, journal rows and env paths. Run each Fix first. When a FAIL stays, fill the `<...>` lines in What happened, Expected and Steps, show the file to the user, and send it after the user agrees. Sections 0 to 7 below say what each part means.
+上游某些发行在doctor失败后生成完整Issue文件及发送命令，当前渠道须以实际回执为准；
+命令或文件存在不表示可以外发。先阅读失败项和Fix，只执行已批准且属于正确owner的动作，
+修复不属于报告必需前置。保留未修及未知结果，准备最小必要、脱敏后的报告，展示接收方、
+标题和正文后按明确授权发送。下列模板仅帮助组织材料，不要求上传所有环境字段。
+
+实际回执若提供`~/.context-mode/reports/doctor-<utc>.md`，先在本地审阅该文件；
+`.github/ISSUE_TEMPLATE/agent-report.yml`定义报告字段，不表示该文件已经适合公开。
 
 ## 0. Before you start
 
@@ -30,7 +49,8 @@ Fast path: when a `ctx_doctor` row FAILs, ctx_doctor writes the whole issue body
 
 ## 1. Collect these facts
 
-Run each command in the user's real HOME, where the problem happened, and keep its output for the template.
+只在已授权的准确目标读取与该问题有关的事实，不为填模板执行全部命令或扫描其他home。
+本地诊断不隐含联网查询许可；不能取得的字段按缺项记录。
 
 | Fact | Command | Template field |
 |---|---|---|
@@ -44,22 +64,26 @@ Run each command in the user's real HOME, where the problem happened, and keep i
 | hook errors | `tail -n 50 ~/.context-mode/hook-errors.log` (PowerShell: `Get-Content $HOME\.context-mode\hook-errors.log -Tail 50`) | What happened |
 | journal rows | the sqlite command below | What happened |
 
-Paste both doctor outputs whole: every row, with every Detail and Fix cell word for word. The Detail cell names the exact cause (for example row D1 gives the installed version, the short bundle sha and why the latest version is unknown), and the Fix cell gives the command that checks it by hand. A terminal doctor and an agent doctor can differ (for example D5 hooks and D6 MCP), and the difference often names the cause.
+先在本地核对实际doctor结果，保留相关Check ID、状态及准确错误分类；发布前审阅Detail、Fix及
+路径是否包含不应发送的信息，必要替换处明确标注。terminal与MCP结果可因执行上下文不同，
+不能为凑两份报告启动未授权的修复或把版本未知说成已过期。
 
 `hook-errors.log` holds one JSON line per hook failure: `ts` (UTC time), `agent`, `stage`, `label` (the error code), `message`, `stack`. Copy the lines whose `ts` falls in the minutes around the failure, and keep each line whole.
 
 The journal lives in the project database under `~/.context-mode`. Read it with a read-only open, and only the columns below (they hold sizes, kinds and codes; the `body`, `path` and `key` columns stay closed because they hold file text and commands):
 
 ```sh
-DB=$(ls -t ~/.context-mode/projects/*/context.db | head -n 1)
+DB="<当前已核验项目的准确context.db路径>"
 sqlite3 -readonly "$DB" "SELECT seq, datetime(created_at/1000,'unixepoch') AS utc, kind, tool, ok, exit_code, bytes, returned_bytes FROM events ORDER BY seq DESC LIMIT 20;"
 ```
 
-Read files under `~/.context-mode` only. Read the host config, agent logs and transcripts only to answer a question from the maintainer, and quote one line then.
+仅按具体问题及授权读取准确目标，不按修改时间挑数据库。维护者提问本身不授权读取宿主配置、
+日志或转录；确需补证时使用已有授权或先取得对应范围授权，只取必要脱敏字段。
 
 ## 2. Reproduce from a clean state
 
-Run these steps yourself before you file, in a new shell session with a temporary home, so the maintainer's agent can replay them byte for byte. The new session keeps the user's real HOME unchanged.
+仅在隔离复现、安装及必要模型调用均已授权时执行下面步骤；否则记录已有最小复现和未运行项，
+不把安装或真实模型当所有报告的门槛。临时范围按其owner登记和收尾，真实HOME保持不变。
 
 1. Temp home and project:
    ```sh
@@ -84,11 +108,13 @@ Run these steps yourself before you file, in a new shell session with a temporar
 5. Expected and Actual, each with a byte count: `wc -c` of the file, the size of the tool result, the deny or redirect text, the error code. Name the tool that was denied and the alternative it gave, and what happened when the agent used the alternative.
 6. Run it twice and write `Reproduced: yes (2 of 2)`, or the real count.
 
-Delete the temp home when you finish: `rm -rf "$REPRO"`.
+结束后核对临时范围归属及是否仍供续跑使用，再按原生owner处理已明确可弃的自有范围；
+失败或续跑保留，不按变量名自动递归删除。
 
 ## 3. Check the newest next release
 
-The fix may exist already. Before you file:
+修复可能已存在。以下联网查询、下载和试装分别需要相应范围授权；受管目标不得用这些
+上游命令替代Lifecycle。仅本地诊断或授权不足时报告“未核上游版本”，不自动执行：
 
 ```sh
 npm view context-mode dist-tags --json
@@ -113,11 +139,15 @@ Check the file before you send it:
 grep -n -F -e 'sk-' -e 'github_pat_' -e 'TOKEN=' -e '/Users/' -e '/home/' -e '@' body.md
 ```
 
-Each hit gets a replacement or a reason to keep it. The doctor table is typed and already clean; paste it unchanged, because the check reads it line by line.
+Each hit gets a replacement or a reason to keep it. Typed output does not prove it is safe to share;
+review environment paths, identifiers and free-text errors before sending. Mark redactions without
+altering the meaning of check IDs or failure categories.
 
 ## 5. Fill in this template
 
-Save the body to a file, because multi-line Markdown breaks in shell quoting. Use these headings in this order: they are the fields of the agent-report form, and the `ctx-report` field holds the doctor output unchanged.
+Save the approved draft to its authorized location rather than concatenating it into shell commands.
+The headings below describe the upstream form; `ctx-report` contains the reviewed, redacted diagnostic
+details, not an automatic full upload. Omit unavailable or unnecessary private fields with an explanation.
 
 ````
 ### Summary

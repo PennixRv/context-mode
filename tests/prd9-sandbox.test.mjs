@@ -526,9 +526,18 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
       const b = await ctxBatch.handler({ commands: ["printf 'N1_SNAPSHOT phase=B queries=4 elapsed_ms=26\\n'"], queries: ["N1_SNAPSHOT"] }, ctx);
       assert.ok(b.text.includes("phase=B"), b.text);
       assert.ok(!b.text.includes("phase=A"), b.text);
-      // Widen only when the own source has no hit: a query only the first call can answer still finds it.
+      // A miss in this output must not be presented as evidence from the earlier batch.
       const c = await ctxBatch.handler({ commands: ["echo other-zzz"], queries: ["elapsed_ms=150"] }, ctx);
-      assert.ok(c.text.includes("phase=A"), c.text);
+      assert.ok(!c.text.includes("phase=A"), c.text);
+      assert.ok(c.text.includes("No hits."), c.text);
+      assert.ok(c.text.includes("other-zzz"), c.text);
+      const history = await ctxSearch.handler({ queries: ["N1_SNAPSHOT"], scope: "session" }, ctx);
+      assert.ok(history.text.includes("phase=A"), history.text);
+      assert.ok(history.text.includes("phase=B"), history.text);
+      const empty = await ctxBatch.handler({ commands: ["true"], queries: ["N1_SNAPSHOT"] }, ctx);
+      assert.ok(!empty.text.includes("phase=A"), empty.text);
+      assert.ok(!empty.text.includes("phase=B"), empty.text);
+      assert.ok(empty.text.includes("No hits."), empty.text);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

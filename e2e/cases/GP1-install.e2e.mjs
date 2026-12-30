@@ -458,14 +458,13 @@ import { vscodeMcpFile } from "../harness/vscode-user-dir.mjs";
     }
   });
 
-  test("[M6] GP1/install-docs-per-host: README sends defects to Discord with the /ctx-doctor report (D-README-THESIS-2)", () => {
-    // GitHub Issues are off on the repo (has_issues=false), so the issue form answers 404 from the README.
+  test("[M6] GP1/install-docs-per-host: README scopes diagnostic reporting to the actual owner and approved recipient", () => {
     const text = read("README.md");
-    const line = text.split("\n").find((l) => l.startsWith("Report a defect on "));
-    assert.ok(line, "README.md: no 'Report a defect on' line");
-    assert.ok(line.includes(DISCORD), "README.md: the defect line does not link Discord");
-    assert.ok(line.includes("/ctx-doctor"), "README.md: the defect line does not name the /ctx-doctor report");
-    assert.ok(!text.includes("issues/new"), "README.md: links an issue form while Issues are off");
+    assert.ok(text.includes("先核实际发行渠道及owner"), "README.md: actual release owner must determine routing");
+    assert.ok(text.includes("先展示拟发送内容"), "README.md: report must be reviewed before submission");
+    assert.ok(text.includes("接收方与\n内容的明确授权"), "README.md: both recipient and content require authorization");
+    assert.ok(text.includes("不要默认上传完整doctor报告"), "README.md: diagnostics are not automatically uploaded");
+    assert.ok(text.includes("(CONTRIBUTING.md)"), "README.md: contribution guidance must remain discoverable");
     assert.ok(!text.includes("bug_report"), "README.md: names the v1 template");
   });
 

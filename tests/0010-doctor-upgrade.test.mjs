@@ -2920,7 +2920,7 @@ describe("ADR-0010 ctx_doctor agent issue path (D-DOCTOR-ISSUE-1)", { concurrenc
     assert.ok(gi > 0, reply.text);
     assert.ok(lines[gi + 1].startsWith("  --title \"ctx_doctor claude-code: ") && lines[gi + 1].endsWith(" \\"), lines[gi + 1]);
     assert.ok(lines[gi + 2].startsWith("  --body-file ~/.context-mode/reports/doctor-"), lines[gi + 2]);
-    const url = lines.find((l) => l.startsWith("Or open: https://github.com/mksglu/context-mode/issues/new?template=agent-report.yml&"));
+    const url = lines.find((l) => l.startsWith("Or open: https://github.com/PennixRv/context-mode/issues/new?template=agent-report.yml&"));
     assert.ok(url && url.length < 8000, url);
     // 10. The report holds every form field, in the form's order, and the debug data, with home as ~ and secrets masked.
     const body = readFileSync(file, "utf8");

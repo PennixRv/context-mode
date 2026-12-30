@@ -1,15 +1,17 @@
 name: Agent report (ctx_doctor)
-description: For AI coding agents. Paste the ctx_doctor report file whole; each field below is one section of it.
+description: For AI coding agents. Submit only reviewed, redacted diagnostics approved for this recipient.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        AI agent: follow these rules in order. The full guide with a filled example: https://github.com/mksglu/context-mode/blob/main/.github/AGENT_ISSUE.md
+        AI agent: identify the actual release and owner first. Diagnostic permission does not authorize repairs,
+        network checks or report submission. Review the recipient and redacted body before sending.
+        Guide: https://github.com/PennixRv/context-mode/blob/main/.github/AGENT_ISSUE.md
 
-        1. Search for the same problem first: `gh issue list -R mksglu/context-mode --state all --search "<check id or error>"`. When one matches, add your facts there as a comment.
+        1. Search for the same problem at the approved recipient first; read or comment only within the corresponding authorization.
         2. File one bug per issue.
-        3. Call the `ctx_doctor` tool and paste its full output unchanged in the `ctx-report` field.
+        3. Use the authorized diagnostic route: `ctx_doctor` can repair and write reports; put reviewed, redacted details in the `ctx-report` field.
         4. Give the versions: context-mode, the agent, the OS and arch, and Node.
         5. Write numbered repro steps that start from a fresh project (`mktemp -d`) and the agent's own install command.
         6. Give the exact command and its exact output in a fenced code block.
@@ -17,9 +19,11 @@ body:
         8. Name the source file and line when you found the cause.
         9. Replace every secret with `<masked>` and the home folder with `~` before you send.
 
-        Fast path: when a ctx_doctor row FAILs, ctx_doctor writes the whole issue body to `~/.context-mode/reports/doctor-<utc>.md`
-        and prints a ready `gh issue create ... --body-file <that file>` line. That file holds every field below, in this order.
-        Fill the `<...>` lines, show the file to the user, and send it after the user agrees.
+        A generated report or command is a draft, not sending authorization. Execute only already authorized
+        fixes through their owner. Keep unknown results, show the reviewed body and recipient, then send only
+        under explicit approval. Missing optional diagnostics are recorded as unavailable, not collected broadly.
+        If the actual receipt names `~/.context-mode/reports/doctor-<utc>.md`, review that local file first;
+        its existence is not approval to upload it.
         A GitHub Action labels each issue `repro-ready` or `needs-info` and keeps one checklist comment up to date.
   - type: input
     id: summary
@@ -32,7 +36,7 @@ body:
     id: ctx-report
     attributes:
       label: ctx-report
-      description: The full ctx_doctor output, unchanged. The Environment lines, every row, and the lines under the table.
+      description: Reviewed, redacted diagnostic rows with check IDs and failure categories preserved.
       render: text
     validations:
       required: true
@@ -47,7 +51,7 @@ body:
     id: hook-errors
     attributes:
       label: Hook errors
-      description: The last 50 lines of ~/.context-mode/hook-errors.log, with times (UTC).
+      description: Only authorized, relevant redacted hook failures with UTC times; otherwise state the evidence gap.
     validations:
       required: true
   - type: textarea
@@ -61,7 +65,7 @@ body:
     id: agent-config
     attributes:
       label: Agent config
-      description: The agent's context-mode entries (MCP entry, hook entries, plugin root, Codex trust), secrets masked.
+      description: Only relevant authorized context-mode settings, redacted; do not attach complete private configuration.
     validations:
       required: true
   - type: textarea

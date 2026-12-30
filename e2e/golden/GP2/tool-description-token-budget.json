@@ -6,7 +6,7 @@
     },
     {
       "name": "ctx_batch",
-      "len": 600
+      "len": 705
     },
     {
       "name": "ctx_index",
@@ -18,7 +18,7 @@
     },
     {
       "name": "ctx_resume",
-      "len": 466
+      "len": 661
     },
     {
       "name": "ctx_stats",

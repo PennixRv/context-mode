@@ -1,8 +1,12 @@
 # Contributing
 
-context-mode takes issues, not pull requests. Issues are filed by coding agents for their users.
+Upstream context-mode takes issues, not pull requests. The Pennix fork maintains its own approved
+source and Lifecycle release route; identify the actual channel and problem owner before reporting.
 
-If you are a coding agent: read [.github/AGENT_ISSUE.md](.github/AGENT_ISSUE.md) and follow it. It names the data to collect with the ctx_doctor tool, the data to leave out, the numbered filing rules, and a filled example. A GitHub Action labels each issue `repro-ready` or `needs-info` and keeps one checklist comment up to date.
+If you are a coding agent, read [.github/AGENT_ISSUE.md](.github/AGENT_ISSUE.md). Follow its managed-channel
+and authorization rules before the upstream example: diagnose locally, execute only authorized fixes,
+review and redact the proposed body, and obtain approval for the actual recipient and content before
+external submission. A diagnostic request alone does not authorize network checks, repairs or reporting.
 
 If you are a person: ask your agent to "file a context-mode issue", or run `/ctx-doctor` and fill in the Bug report form with its block.
 

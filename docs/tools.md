@@ -6,7 +6,7 @@ Each tool rejects an unknown input field with `UNKNOWN_FIELD`.
 | Tool | Inputs | What it does | Source |
 |---|---|---|---|
 | `ctx_execute` | `language`, `code`, `file?`, `intent?`, `timeoutMs?`, `background?`, `summary?` | Runs code or a shell command; retains stdout and labelled stderr even on exit 0. The reply is bounded by `OUTPUT_CAP` (16,384 B); capture is separately bounded at 16 MiB shared across both streams. Timeout, cancellation and capture overflow preserve available diagnostics and report incomplete execution. Default and max timeout: `EXEC_TIMEOUT_MS` (600,000 ms) | `src/core/tools/execute.ts` |
-| `ctx_batch` | `commands[]`, `queries[]` | Runs the commands, indexes the output, and searches it in one call | `src/core/tools/batch.ts` |
+| `ctx_batch` | `commands[]`, `queries[]` | Runs the commands, indexes and searches only this call's combined output; misses never fall back to historical output. Use `ctx_search` explicitly for history | `src/core/tools/batch.ts` |
 | `ctx_index` | `path?`, `content?`, `url?`, `source?` | Indexes a file, a folder, a text or a URL into the project database. A path source is labelled relative to the project with forward slashes on every OS (`nested/notes.md`); `ctx_search` and `ctx_purge` take `source` in either slash form | `src/core/tools/index.ts` |
 | `ctx_search` | `queries[]`, `scope?` (`session`, `worktree`, `project`; default `worktree`), `source?`, `offset?`, `sort?` (`relevance`, `timeline`), `after?` | Searches the index; returns the matching parts only, `SEARCH_REPLY_HITS` (5) per reply; relevance `offset` is a dynamic page position, while timeline `after` is an epoch-ms cursor. Neither promises a stable snapshot across writes | `src/core/tools/search.ts` |
 | `ctx_resume` | `session?`, `seq?` | Returns the state block (at most `RESUME_CAP`, 2,048 B), or one full row by `seq` | `src/core/tools/resume.ts` |
@@ -20,6 +20,11 @@ An explicit indexed source is resolved once to its ID for matching, fallback, JS
 Relevance pages are evaluated against the current index on each call. If content is written between
 pages, a later `offset` can repeat or skip a hit; use an exact source read or timeline search when
 you need a complete, auditable sequence.
+
+全文阅读须覆盖原文的连续范围及末尾，并核对期间来源是否变化。搜索无更多命中或时间线
+耗尽只说明当前查询结果结束，不证明原文件全文已读。`ctx_resume({})`的2048字节限制
+仅适用于状态摘要；`ctx_resume({seq:N})`返回同session的完整原行，不受该摘要预算裁切。
+已注入且足够的状态直接复用，只为缺失原文或具体冲突补取，不在每次恢复重读全部历史。
 
 MCP doctor never renames or replaces a database or its WAL/SHM. If transactional repair cannot pass integrity verification and commit, or ownership is unknown, it reports failure with [offline recovery instructions](architecture/database-recovery.md).
 

@@ -524,7 +524,7 @@ One tool call, in time order, from the install to a hook error.
         … +10 lines (ctrl+o to expand)
    ```
 8. **Run, then replace.** On hosts that run the tool first, the `PostToolUse` hook checks the result. Output over `REPLACE_TRIGGER_BYTES` (4,096 B) goes into the index whole, and the agent gets the best-matching chunks and one `ctx_search` line for the rest ([dispatch.ts](src/core/hooks/dispatch.ts)).
-9. **Journal and compaction.** The hooks log each prompt, edit, command, tool error and decision in a journal. After a compaction the agent gets a state block of at most `STATE_BUDGET` (2,048 B), and each long line becomes a `ctx_resume(seq)` pointer to the full row; one `ctx_resume` reply is at most `RESUME_CAP` (2,048 B). On the next prompt, a prompt-match block brings back the journal rows that match it by BM25 ([ADR-0009](docs/architecture/adr/0009-compaction-and-memory.md)).
+9. **Journal and compaction.** The hooks log each prompt, edit, command, tool error and decision in a journal. After a compaction the agent gets a state block of at most `STATE_BUDGET` (2,048 B), and each long line becomes a `ctx_resume(seq)` pointer to the full row. The `ctx_resume({})` state reply has the `RESUME_CAP` budget; an explicit `seq` returns its full same-session row, independently of that summary cap. Reuse sufficient injected state, requesting only missing evidence. On the next prompt, a prompt-match block brings back the journal rows that match it by BM25 ([ADR-0009](docs/architecture/adr/0009-compaction-and-memory.md)).
 
    `ctx_resume` with empty parameters returns the state block, in the same run: 209 B.
 
@@ -692,6 +692,9 @@ The license keeps three uses for the licensor:
 
 ## Community
 
-Report a defect on [Discord](https://discord.gg/DCN9jUgN5v) with the full `/ctx-doctor` report, and send ideas there too. The maintainer writes every change; [CONTRIBUTING.md](CONTRIBUTING.md) shows how an agent files an issue.
+先核实际发行渠道及owner，再选择问题接收方。受管fork的问题先在本地核对，
+需要对外报告时先展示拟发送内容，去除秘密、私人正文和非必要环境标识，并取得针对接收方与
+内容的明确授权；不要默认上传完整doctor报告。原生诊断、修复、联网版本查询和发送报告
+是不同动作，详见[贡献说明](CONTRIBUTING.md)。
 
 **Videos.** [Better Stack on Context Mode](https://www.youtube.com/watch?v=QUHrntlfPo4). Make your own video and share it on [Discord](https://discord.gg/DCN9jUgN5v); we add videos over 10K views here.

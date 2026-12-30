@@ -9,7 +9,6 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_IDS } from "../../src/core/contracts/agents.ts";
-import { ISSUE_REPO_SLUG } from "../../src/core/contracts/constants.ts";
 import { ADAPTERS } from "../../src/adapters/table.ts";
 import { agentRows } from "../../build/readme-agents.mjs";
 
@@ -45,8 +44,8 @@ const NPM_GLOBAL = "npm i -g ";
 
 const ROWS = agentRows();
 const ROW_BY_ID = new Map(ROWS.map((r) => [r.id, r]));
-// GitHub agents: the install command names this repo (marketplace add, extensions install); the rest install from npm.
-const GITHUB_AGENTS = Object.freeze(AGENT_IDS.filter((id) => (ROW_BY_ID.get(id)?.cmds.install ?? []).some((c) => c.includes(ISSUE_REPO_SLUG))));
+// Installation channel follows the documented command, independently of the issue recipient.
+const GITHUB_AGENTS = Object.freeze(AGENT_IDS.filter((id) => (ROW_BY_ID.get(id)?.cmds.install ?? []).some((c) => c.includes("github.com/") || c.includes(" marketplace add "))));
 const PACKAGE_HOOKS = new Map(ADAPTERS.filter((a) => a.hookChannel.kind === "package").map((a) => [a.hookChannel.path, a.id]));
 
 function agentOfName(base) {
