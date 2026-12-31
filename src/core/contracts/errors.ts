@@ -13,7 +13,7 @@ export const ERROR_TEXT: Readonly<Record<ErrorCode, string>> = Object.freeze({
   DB_GONE: "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/architecture/database-recovery.md; do not start a new index over them.", // D19
   NO_PROJECT: "Project source <kind> is missing. Fix: run ctx_doctor.",
   UNKNOWN_FIELD: 'Unknown field "<f>". Fix: use "queries".',
-  TIMEOUT: "Timed out after <ms> ms. Fix: pass background: true.",
+  TIMEOUT: "Timed out after <ms> ms. Fix: for a long command, use ctx_execute with background:true; check prior results before retrying.",
   OUTPUT_LIMIT: "Output exceeded <bytes> bytes; the command was stopped and captured output is incomplete. Fix: filter output in the command or read in bounded pages.",
   NO_GIT_BASH: "Git Bash not found. Fix: install Git for Windows.", // D-VT-WINBASH-1
   NO_RUNTIME: "No <lang> runtime on PATH. Fix: install it or pick another language.",

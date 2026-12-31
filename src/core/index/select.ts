@@ -10,7 +10,6 @@ import { rankTexts } from "../store/fts.ts";
 export interface Selection { text: string; more: string | null; }
 
 const READ_CHUNKS = "SELECT ord, body FROM chunks WHERE source_id = ?";
-const READ_LABEL = "SELECT label FROM sources WHERE id = ?";
 // Selected chunks are joined by one newline; its byte is charged to the budget.
 const SEP = "\n";
 const SEP_BYTES = 1;
@@ -20,8 +19,7 @@ export function selectChunks(db: DbHandle, sourceId: number, intent: string, bud
   const rows = db.raw.prepare(READ_CHUNKS).all(sourceId) as unknown as Array<{ ord: number; body: string }>;
   if (rows.length === 0) return { text: "", more: null };
   const chunks: Chunk[] = rows.map((r) => ({ ord: Number(r.ord), text: r.body, bytes: Buffer.byteLength(r.body, "utf8") }));
-  const row = db.raw.prepare(READ_LABEL).get(sourceId) as { label: string } | undefined;
-  return select(chunks, intent, budget, row?.label);
+  return select(chunks, intent, budget, sourceId);
 }
 
 /**
@@ -34,7 +32,7 @@ export function selectChunksInMemory(chunks: Chunk[], intent: string, budget: nu
   return select(chunks, intent, budget, source, rankQuery);
 }
 
-function select(chunks: Chunk[], intent: string, budget: number, label: string | undefined, rankQuery?: string): Selection {
+function select(chunks: Chunk[], intent: string, budget: number, label: string | number | undefined, rankQuery?: string): Selection {
   if (chunks.length === 0) return { text: "", more: null };
   // Step 2: one BM25 for both forms, the store's own (same tokenizer as the chunks table).
   const texts = chunks.map((c) => c.text);
@@ -60,8 +58,8 @@ function select(chunks: Chunk[], intent: string, budget: number, label: string |
   return { text, more: skipped ? moreLine(intent, label) : null };
 }
 
-export function moreLine(intent: string, label: string | undefined): string {
-  const source = label === undefined ? "" : ", source:" + JSON.stringify(label);
+export function moreLine(intent: string, label: string | number | undefined): string {
+  const source = label === undefined ? "" : (typeof label === "number" ? ", sourceId:" : ", source:") + JSON.stringify(label);
   // D-NO-LOSSY-CUT-2: a long intent is not echoed (the caller holds it), the same `[...]` as the ctx_batch footer.
   const query = Buffer.byteLength(intent, "utf8") > ECHO_MAX_BYTES ? "..." : JSON.stringify(intent);
   return "ctx_search({queries:[" + query + "]" + source + "})";

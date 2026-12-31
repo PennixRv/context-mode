@@ -205,6 +205,37 @@ describe("PRD-v2 section 9: ctx_execute", { concurrency: CONC }, () => {
     }
   });
 
+  test("execute automatic continuation retains exact source identity after a duplicate label", async () => {
+    const root = mkdtempSync(join(tmpdir(), "cm-exact-continuation-"));
+    try {
+      const ctx = ctxFor(root);
+      const run = (phase) => ctxExecute.handler({ language: "javascript", intent: "snapshotmarker",
+        code: '// duplicate\nconsole.log(Array.from({length:200},(_,i)=>"snapshotmarker phase=' + phase
+          + ' row="+i+" "+"x".repeat(200)).join("\\n"));' }, ctx);
+      const a = await run("A");
+      const b = await run("B");
+      const sourceOf = (out) => Number(out.text.match(/sourceId:(\d+)/)[1]);
+      assert.notEqual(sourceOf(a), sourceOf(b));
+      for (const [out, phase, other] of [[a, "A", "B"], [b, "B", "A"]]) {
+        const continued = await ctxSearch.handler({ queries: ["snapshotmarker"], sourceId: sourceOf(out) }, ctx);
+        assert.equal(continued.isError, false, continued.text);
+        assert.ok(continued.text.includes("phase=" + phase));
+        assert.ok(!continued.text.includes("phase=" + other));
+      }
+      const ambiguous = await ctxSearch.handler({ queries: ["snapshotmarker"], source: "ctx_execute:// duplicate" }, ctx);
+      assert.equal(ambiguous.isError, true);
+      assert.match(ambiguous.text, /ambiguous label/);
+      await ctxIndex.handler({ source: "s" + sourceOf(a), content: "snapshotmarker wrong-source-only" }, ctx);
+      const exact = await ctxSearch.handler({ queries: ["snapshotmarker"], sourceId: sourceOf(a) }, ctx);
+      assert.ok(exact.text.includes("phase=A"), exact.text);
+      assert.ok(!exact.text.includes("wrong-source-only"), exact.text);
+      const manual = await ctxSearch.handler({ queries: ["snapshotmarker"], source: "s" + sourceOf(a) }, ctx);
+      assert.ok(manual.text.includes("wrong-source-only"), manual.text);
+      assert.equal((await ctxSearch.handler({ queries: [], sourceId: sourceOf(a), source: "s1" }, ctx)).isError, true);
+      assert.equal((await ctxSearch.handler({ queries: [], sourceId: 999999 }, ctx)).isError, true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("C03: intent on empty or newline-only output gives a factual summary without an empty source pointer", async (t) => {
     const root = mkdtempSync(join(tmpdir(), "cm-ex-empty-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -550,14 +581,14 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
       const big = "b".repeat(200);
       const a = await ctxBatch.handler({ commands: ["echo one-aaa", "echo two-" + big], queries: ["one-aaa"] }, ctx);
       const b = await ctxBatch.handler({ commands: ["echo one-aaa", "echo three-" + big], queries: ["one-aaa"] }, ctx);
-      const la = a.text.match(/source:"([^"]+)"/)[1];
-      const lb = b.text.match(/source:"([^"]+)"/)[1];
+      const la = Number(a.text.match(/sourceId:(\d+)/)[1]);
+      const lb = Number(b.text.match(/sourceId:(\d+)/)[1]);
       assert.notEqual(la, lb);
-      assert.ok(la.startsWith("ctx_batch:1"), la);
+      assert.ok(la > 0);
       const { ctxSearch } = await import("../src/core/tools/search.ts");
-      const sb = await ctxSearch.handler({ queries: ["three"], source: lb }, ctx);
+      const sb = await ctxSearch.handler({ queries: ["three"], sourceId: lb }, ctx);
       assert.ok(sb.text.includes("three-"), sb.text);
-      const sa = await ctxSearch.handler({ queries: ["three"], source: la }, ctx);
+      const sa = await ctxSearch.handler({ queries: ["three"], sourceId: la }, ctx);
       assert.ok(!sa.text.includes("three-"), sa.text);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -579,11 +610,11 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
         ctxBatch.handler({ commands: ["yes 'different words for padding' | head -n 500", "echo othersessionmarker"], queries: ["absentword"] },
           { ...ctx, sessionId: "s2" }),
       ]);
-      const source = a.text.match(/source:"([^"]+)"/)[1];
-      assert.notEqual(source, b.text.match(/source:"([^"]+)"/)[1]);
-      const collision = await ctxIndex.handler({ source, content: "userlabelmarker" }, ctx);
+      const sourceId = Number(a.text.match(/sourceId:(\d+)/)[1]);
+      assert.notEqual(sourceId, Number(b.text.match(/sourceId:(\d+)/)[1]));
+      const collision = await ctxIndex.handler({ source: "s" + sourceId.toString(36), content: "userlabelmarker" }, ctx);
       assert.equal(collision.isError, false, collision.text);
-      const ref = await ctxSearch.handler({ queries: ["batchstartmarker", "batchendmarker", "othersessionmarker", "userlabelmarker"], source }, ctx);
+      const ref = await ctxSearch.handler({ queries: ["batchstartmarker", "batchendmarker", "othersessionmarker", "userlabelmarker"], sourceId }, ctx);
       assert.equal(ref.isError, false, ref.text);
       assert.match(ref.text, /#\d+:.*batchstartmarker/);
       assert.match(ref.text, /#\d+:.*batchendmarker/);
@@ -646,20 +677,20 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
     assert.match(out.text, /Full command statuses: ctx_search/);
     assert.ok(Buffer.byteLength(out.text) <= C.OUTPUT_CAP);
     assert.equal(out.journal.outcomeKnown, false);
-    const label = JSON.parse(/Full command statuses: ctx_search\(\{queries:\[""\], source:("[^"]+")/.exec(out.text)[1]);
+    const sourceId = Number(/Full command statuses: ctx_search\(\{queries:\[""\], sourceId:(\d+)/.exec(out.text)[1]);
     const { openDb, closeDb } = await import("../src/core/store/db.ts");
     const db = await openDb(ctx.project);
     try {
-      const rows = db.raw.prepare("SELECT c.body FROM chunks c JOIN sources s ON s.id=c.source_id WHERE s.label=? ORDER BY CAST(c.ord AS INTEGER)").all(label);
+      const rows = db.raw.prepare("SELECT body FROM chunks WHERE source_id=? ORDER BY CAST(ord AS INTEGER)").all(sourceId);
       const full = rows.map((r) => r.body).join("");
       for (let n = 2; n <= 300; n++) assert.ok(full.includes("command " + n + ": not run (stopped after command 1)"));
     } finally { closeDb(db); }
-    const found = await ctxSearch.handler({ queries: ["command 300"], source: label }, { ...ctx, signal: new AbortController().signal });
+    const found = await ctxSearch.handler({ queries: ["command 300"], sourceId }, { ...ctx, signal: new AbortController().signal });
     assert.ok(found.text.includes("command 300:"), found.text);
     const seen = new Set();
     let offset = 0;
     for (let guard = 0; guard < 100; guard++) {
-      const page = await ctxSearch.handler({ queries: [""], source: label, offset }, { ...ctx, signal: new AbortController().signal });
+      const page = await ctxSearch.handler({ queries: [""], sourceId, offset }, { ...ctx, signal: new AbortController().signal });
       for (const match of page.text.matchAll(/command (\d+):/g)) {
         assert.ok(!seen.has(Number(match[1])), "no status row repeats across pages");
         seen.add(Number(match[1]));
@@ -728,6 +759,7 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
       assert.ok(Date.now() - start < CHILD_SLEEP_S * 1000);
       assert.equal(out.isError, false);
       assert.ok(out.text.includes("Timed out after 800 ms"));
+      assert.match(out.text, /use ctx_execute with background:true/);
       assert.ok(out.text.includes("before-xyz"));
       assert.equal(out.text.includes("\nafter-xyz"), false);
       assert.equal(existsSync(marker), false);
@@ -747,7 +779,7 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
       const out = await ctxBatch.handler({ commands: ["for i in $(seq 1 3000); do echo \"row $i needle\"; echo; done"], queries: ["needle", "row"] }, ctxFor(root));
       assert.ok(Buffer.byteLength(out.text) <= 16384);
       assert.ok(out.text.includes("command 1: exit 0\n## needle\n"));
-      assert.ok(out.text.trimEnd().endsWith('source:"ctx_batch:1:1"})'));
+      assert.ok(out.text.trimEnd().endsWith("sourceId:1})"));
       assert.ok(out.sandboxBytes > 16384);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -784,7 +816,7 @@ describe("PRD-v2 section 9: ctx_batch", { concurrency: CONC }, () => {
     const root = mkdtempSync(join(tmpdir(), "cm-bf4-"));
     try {
       const out = await ctxBatch.handler({ commands: ["echo one-aaa", "echo two-" + "b".repeat(200)], queries: ["one-aaa"] }, ctxFor(root));
-      assert.equal(out.text, '2/2 executed; 0 nonzero, 0 unknown, 0 not run.\ncommand 1: exit 0\ncommand 2: exit 0\n## one-aaa\none-aaa\nmore: ctx_search({queries:[...], source:"ctx_batch:1:1"})');
+      assert.equal(out.text, '2/2 executed; 0 nonzero, 0 unknown, 0 not run.\ncommand 1: exit 0\ncommand 2: exit 0\n## one-aaa\none-aaa\nmore: ctx_search({queries:[...], sourceId:1})');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

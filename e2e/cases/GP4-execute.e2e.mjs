@@ -327,9 +327,9 @@ test("[M2] GP4/batch-timeout-bounds-whole-handler", async () => {
     assert.match(text, /\n## first-xyz\nfirst-xyz\n/);
     assert.match(text, /\n## second-xyz\nsecond-xyz\n/);
     // A shared project DB can give this call a different source serial in CI.
-    const source = /more: ctx_search\(\{queries:\[\.\.\.\], source:"(ctx_batch:\d+:\d+)"\}\)/.exec(text)?.[1];
-    assert.ok(source, "large output must retain a continuation");
-    const tail = await client.request("tools/call", { name: "ctx_search", arguments: { queries: ["second-xyz"], source } });
+    const sourceId = Number(/more: ctx_search\(\{queries:\[\.\.\.\], sourceId:(\d+)\}\)/.exec(text)?.[1]);
+    assert.ok(sourceId > 0, "large output must retain a continuation");
+    const tail = await client.request("tools/call", { name: "ctx_search", arguments: { queries: ["second-xyz"], sourceId } });
     assert.equal(tail.isError, false);
     assert.match(tail.content[0].text, /#\d+:.*second-xyz/);
   } finally {

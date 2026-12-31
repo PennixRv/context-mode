@@ -1,18 +1,18 @@
 // impl/05 §6, §7; ADR-0009 §8.1 (timeline), §8.3 + §9 (RRF, no MMR); DECISIONS-r6 D2; DECISIONS-r7 R1,
 // O1; ADR-0009 §8.2 + DEVIATIONS D-M4-arch-5 (source:"decision"); DECISIONS-r9 M14-M24, V23; DEVIATIONS D-M2-3, D-M2-6, D-M2-T3-1, D-M2-T9-1, D-M2-T9-2.
 // ctx_search: relevance (ContentStore, BM25 / RRF for scope "project", session first) or timeline
-// (ContentStore + SessionDB + auto-memory, oldest first, epoch-ms `after` cursor).
+// (ContentStore + SessionDB + auto-memory, oldest first; numeric `after` remains epoch-ms).
 import { z } from "zod/v4";
 import { DECISION_SOURCE, LABEL_PAGE_BYTES, OUTPUT_CAP, SEARCH_PAGE_SIZE, SEARCH_REPLY_HITS, SNIPPET_MAX_BYTES } from "../contracts/constants.ts";
 import { CtxError, formatError } from "../contracts/errors.ts";
-import type { CtxSearchInput, DbHandle, Hit, SearchScope, TimelineRow, ToolContext, ToolReply } from "../contracts/types.ts";
+import type { CtxSearchInput, DbHandle, Hit, SearchScope, TimelinePosition, TimelineRow, ToolContext, ToolReply } from "../contracts/types.ts";
 import { capBytes } from "../sandbox/cap.ts";
 import { closeDb, openDb } from "../store/db.ts";
-import { collisionLine, ftsListSource, ftsQuery, ftsQueryTimeline, groupDigits, isLongLabel, labelPage, pickSource, rankTexts, shownLabel, sourceCardRow, sourceHandle, type SourcePick } from "../store/fts.ts";
+import { collisionLine, ftsListSource, ftsQuery, ftsQueryTimeline, groupDigits, isLongLabel, labelPage, pickSource, pickSourceId, rankTexts, shownLabel, sourceCardRow, sourceHandle, type SourcePick } from "../store/fts.ts";
 import { memoryChunks, memoryFileNamed, memoryHits, readAutoMemory } from "../index/auto-memory.ts";
 import { fitRow, jsonRows, namedKeys } from "../index/shape.ts";
 
-// DECISIONS-r9 V23, M23: six keys, strict (unknown key -> the SDK's isError); offset/after are
+// DECISIONS-r9 V23, M23: strict (unknown key -> the SDK's isError); offset/after are
 // non-negative integers; an empty `queries` array is valid input. impl/05 §6 error table, D-M2-arch-3:
 // the SDK's one isError line for an unknown key carries the UNKNOWN_FIELD text, which names "queries".
 export function unknownField(issue: z.core.$ZodRawIssue): string | undefined {
@@ -23,13 +23,21 @@ export const ctxSearchSchema = z.object({
   queries: z.array(z.string()),
   scope: z.enum(["session", "worktree", "project"]).optional(),
   source: z.string().optional(),
+  sourceId: z.number().int().positive().optional(),
   offset: z.number().int().nonnegative().optional(),
   sort: z.enum(["relevance", "timeline"]).optional(),
   after: z.number().int().nonnegative().optional(),
+  cursor: z.string().max(4096).optional(),
 }, { error: unknownField }).strict();
 
+const timelineCursorSchema = z.union([
+  z.tuple([z.number().int().nonnegative(), z.literal("session"), z.number().int().positive()]),
+  z.tuple([z.number().int().nonnegative(), z.literal("content"), z.number().int().positive()]),
+  z.tuple([z.number().int().nonnegative(), z.literal("memory"), z.string().min(1)]),
+]);
+
 // Resolved once at the tool boundary; never turn a chosen id back into a label-only query.
-type SearchInput = CtxSearchInput & { sourceId?: number };
+type SearchInput = CtxSearchInput;
 
 // Source count for the zero-hit line (PRD §8): the same scope and source filter ftsQuery applies.
 const COUNT_SOURCES = `
@@ -110,17 +118,17 @@ function unknownSource(db: DbHandle, scope: SearchScope, ctx: ToolContext, given
 // handle of a long label, else what the user typed); `note` is the collision line, when the value was a label
 // here and another source's handle.
 // `pick` is the stored source the value named (null = no source, or source:"decision").
-interface Named { arg: string | undefined; note: string | null; pick: SourcePick | null }
+interface Named { arg: string | number | undefined; note: string | null; pick: SourcePick | null }
 
 function named(given: string | undefined, pick: SourcePick | null): Named {
   if (given === undefined || pick === null) return { arg: given, note: null, pick: null };
-  const arg = pick.id !== null && isLongLabel(given) ? sourceHandle(pick.id) : given;
+  const arg = pick.id ?? given;
   return { arg, note: collisionLine(given, pick), pick };
 }
 
 // D-LABEL-HANDLE-2: empty `queries` on one stored source -> its card: handle, label size, chunks, bytes, then the
 // stored label whole, LABEL_PAGE_BYTES a page; `offset` is the label byte offset of the page.
-function sourceCard(db: DbHandle, id: number, input: SearchInput, scope: SearchScope, arg: string): ToolReply | null {
+function sourceCard(db: DbHandle, id: number, input: SearchInput, scope: SearchScope, arg: string | number): ToolReply | null {
   const row = sourceCardRow(db, id);
   if (row === null) return null;
   const pg = labelPage(row.label, input.offset ?? 0, LABEL_PAGE_BYTES);
@@ -134,8 +142,8 @@ function sourceCard(db: DbHandle, id: number, input: SearchInput, scope: SearchS
 }
 
 // The call a paging line repeats: same queries, scope and source, plus the cursor ("" = the call as is).
-function callText(queries: string[], scope: SearchScope, source: string | undefined, cursor: string): string {
-  const src = source === undefined ? "" : ", source:" + JSON.stringify(source);
+function callText(queries: string[], scope: SearchScope, source: string | number | undefined, cursor: string): string {
+  const src = source === undefined ? "" : (typeof source === "number" ? ", sourceId:" : ", source:") + JSON.stringify(source);
   return "ctx_search({queries:" + JSON.stringify(queries) + ", scope:" + JSON.stringify(scope) + src + (cursor === "" ? "" : ", " + cursor) + "})";
 }
 
@@ -369,48 +377,45 @@ function timelineLine(r: TimelineRow): string {
   return "[" + new Date(r.ts).toISOString() + "] " + shownLabel(r.label, r.sourceId) + seq + " " + first;
 }
 
-// ADR-0009 §8.1 rules 1-8, D-M2-3, D-M2-T3-1. Lines are added a whole timestamp group at a time;
-// a group that does not fit ends the page there, so the `after` cursor never skips a row (M18).
-function timeline(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide): ToolReply {
+// A continuation names the last delivered row, including its position within a timestamp group.
+function timeline(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, cursor: TimelinePosition | null): ToolReply {
   // D-M2-T9-1: memory files belong to the worktree, not to a session (ms.rows is empty for scope "session").
-  const page = ftsQueryTimeline(db, scope, ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, input.after ?? null, input.source, ms.rows, input.sourceId);
+  const page = ftsQueryTimeline(db, scope, ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, input.after ?? null, input.source, ms.rows, input.sourceId, cursor);
   if (page.rows.length === 0) return zeroHits(db, scope, ctx, input.source, ms, nm, input.queries);
 
-  const moreLine = (ts: number): string =>
-    "more: " + callText(input.queries, scope, nm.arg, 'sort:"timeline", after:' + ts);
-  const reserve = bytes(moreLine(page.rows[page.rows.length - 1].ts)) + 1;
+  const moreLine = (row: TimelineRow): string => {
+    const next = JSON.stringify([row.ts, row.origin, row.seq ?? row.sourceId ?? row.path]);
+    return "more: " + callText([], scope, nm.arg, 'sort:"timeline", cursor:' + JSON.stringify(next));
+  };
 
   const lines: string[] = nm.note === null ? [] : [nm.note];
   let used = nm.note === null ? 0 : bytes(nm.note) + 1;
-  let lastTs: number | null = null;
-  let more = page.more;
+  let last: TimelineRow | null = null;
   let i = 0;
-  while (i < page.rows.length) {
-    const ts = page.rows[i].ts;
-    const group: string[] = [];
-    let groupBytes = 0;
-    while (i < page.rows.length && page.rows[i].ts === ts) {
-      const line = timelineLine(page.rows[i]);
-      group.push(line);
-      groupBytes += bytes(line) + 1;
-      i += 1;
+  for (const row of page.rows) {
+    let line = timelineLine(row);
+    const room = OUTPUT_CAP - used - bytes(moreLine(row)) - 2;
+    if (bytes(line) > room) {
+      if (last !== null) break;
+      const original = row.seq !== null ? "ctx_resume({session:" + JSON.stringify(row.sessionId) + ", seq:" + row.seq + "})"
+        : row.sourceId !== null ? "ctx_search({queries:[], sourceId:" + row.sourceId + "}) chunk #0"
+        : "memory file " + JSON.stringify(row.path);
+      const note = "\n[Timeline preview shortened; original: " + original + "]";
+      line = capBytes(line, Math.max(0, room - bytes(note))).text + note;
     }
-    if (lastTs !== null && used + groupBytes + reserve > OUTPUT_CAP) {
-      more = true;
-      break;
-    }
-    lines.push(...group);
-    used += groupBytes;
-    lastTs = ts;
+    lines.push(line);
+    used += bytes(line) + 1;
+    last = row;
+    i++;
   }
-  if (more && lastTs !== null) lines.push(moreLine(lastTs));
+  if ((page.more || i < page.rows.length) && last !== null) lines.push(moreLine(last));
   return reply(lines.join("\n"), false);
 }
 
-function answer(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, indexed: boolean, sort: string, pick: SourcePick | null): ToolReply {
-  if (sort === "timeline") return timeline(db, input, scope, ctx, nm, ms);
+function answer(db: DbHandle, input: SearchInput, scope: SearchScope, ctx: ToolContext, nm: Named, ms: MemorySide, indexed: boolean, sort: string, pick: SourcePick | null, cursor: TimelinePosition | null): ToolReply {
+  if (sort === "timeline") return timeline(db, input, scope, ctx, nm, ms, cursor);
   if (pick !== null && pick.id !== null && input.queries.length === 0) {
-    const card = sourceCard(db, pick.id, input, scope, nm.arg as string);
+    const card = sourceCard(db, pick.id, input, scope, nm.arg as string | number);
     if (card !== null && sourceCount(db, scope, ctx, input.source, pick.id) > 0) return card;
   }
   const rows = ms.named ? null : jsonRowsReply(db, input, scope, ctx, nm);
@@ -422,34 +427,53 @@ async function handler(input: SearchInput, ctx: ToolContext): Promise<ToolReply>
   // DECISIONS-r9 M23, ADR-0009 §8.1 rule 6. 0 is the first page of either cursor, so only a non-zero
   // value pages; whole-schema clients send offset:0 and after:0 (D-R54-SEARCH-ZERO-1, #1354).
   if (sort === "timeline" && (input.offset ?? 0) !== 0) {
-    return invalid("offset", 'drop offset; page a timeline with "after"');
+    return invalid("offset", 'drop offset; continue a timeline with its returned "cursor"');
   }
   if (sort === "relevance" && (input.after ?? 0) !== 0) {
     return invalid("after", 'drop after, or pass sort:"timeline"');
+  }
+  let cursor: TimelinePosition | null = null;
+  if (input.cursor) {
+    if (sort !== "timeline" || (input.after ?? 0) !== 0) {
+      return invalid("cursor", 'use sort:"timeline" with cursor only; do not combine it with after');
+    }
+    try {
+      const [ts, origin, key] = timelineCursorSchema.parse(JSON.parse(input.cursor));
+      cursor = { ts, seq: origin === "session" ? key as number : null,
+        sourceId: origin === "content" ? key as number : null, path: origin === "memory" ? key as string : null };
+    } catch {
+      return invalid("cursor", "use the complete cursor from the previous timeline page");
+    }
   }
   // A blank source names no source: whole-schema clients send source:"" too (D-R54-SEARCH-ZERO-1, #1354).
   if (input.source !== undefined && input.source.trim() === "") {
     const { source: _blank, ...rest } = input;
     input = rest;
   }
+  if (input.sourceId !== undefined && input.source !== undefined)
+    return invalid("sourceId", "use either sourceId for an exact indexed source or source for a label, not both");
   const scope: SearchScope = input.scope ?? "worktree";
   const db = await openDb(ctx.project, { readOnly: true });
   try {
     // D-LABEL-HANDLE-1: a stored label wins, then a short id, then a label without its "#" suffix (pickSource).
     const given = input.source;
-    const pick = given !== undefined && given !== DECISION_SOURCE ? pickSource(db, given) : null;
+    const exact = input.sourceId;
+    const pick = exact !== undefined ? pickSourceId(db, exact)
+      : given !== undefined && given !== DECISION_SOURCE ? pickSource(db, given) : null;
+    if (exact !== undefined && pick === null) return invalid("sourceId", "use an existing indexed source ID");
     if (pick !== null) input = { ...input, source: pick.label, sourceId: pick.id ?? undefined };
-    const nm = named(given, pick);
+    const nm: Named = exact === undefined ? named(given, pick) : { arg: exact, note: null, pick };
     const indexed = pick !== null && pick.id !== null;
     // D-MEMORY-SOURCE-1: a source that is a memory file's label, or its label as a hit shows it ("memory AGENTS.md").
-    const files = scope !== "session" || given !== undefined ? readAutoMemory(ctx.project) : [];
+    const files = exact === undefined && (scope !== "session" || given !== undefined) ? readAutoMemory(ctx.project) : [];
     const file = given === undefined || given === DECISION_SOURCE ? null : memoryFileNamed(files, given);
     const ms: MemorySide = { rows: scope === "session" ? [] : file !== null ? [file] : given === undefined ? files : [], named: file !== null };
     if (file !== null && indexed && scope !== "session") {
+      nm.arg = given;
       const both = "Source " + JSON.stringify(given) + ": searched the indexed source " + shownLabel(pick.label, pick.id) + " and the memory file " + file.label + ".";
       nm.note = nm.note === null ? both : nm.note + "\n" + both;
     }
-    const out = answer(db, input, scope, ctx, nm, ms, indexed, sort, pick);
+    const out = answer(db, input, scope, ctx, nm, ms, indexed, sort, pick, cursor);
     if (file === null || scope !== "session") return out;
     // D-MEMORY-SOURCE-1: scope "session" holds no memory file; one line names the scope that holds it.
     const call = callText(input.queries, "worktree", nm.arg, sort === "timeline" ? 'sort:"timeline"' : "");

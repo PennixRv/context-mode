@@ -55,6 +55,7 @@ export function readAutoMemory(project: Pick<ProjectContext, "agent" | "worktree
       if (!st.isFile()) continue;
       rows.push({
         origin: "memory",
+        sessionId: null,
         ts: Math.trunc(st.mtimeMs),
         seq: null,
         sourceId: null,

@@ -522,16 +522,19 @@ test("[M2] GP5/search-param-schema-match", async () => {
     queries: { queries: ["x"] },
     scope: { queries: ["x"], scope: "project" },
     source: { queries: ["x"], source: "note" },
+    sourceId: { queries: ["x"], sourceId: 1 },
     offset: { queries: ["x"], offset: 20 },
     sort: { queries: ["x"], sort: "timeline" },
     after: { queries: ["x"], sort: "timeline", after: 1 },
+    cursor: { queries: [], sort: "timeline", cursor: '[0,"session",1]' },
     // #1354: a whole-schema client fills both cursors with 0; 0 is the first page, not paging.
     zeroTimeline: { queries: ["x"], sort: "timeline", offset: 0, after: 0 },
     zeroRelevance: { queries: ["x"], offset: 0, after: 0 },
   };
   // #1390: an explicit source that names no stored source is a fixable input (isError:true), so
   // store "note" first; this test checks that the schema and the handler agree on valid input.
-  await withClient((c) => c.request("tools/call", { name: "ctx_index", arguments: { content: "x marks the note", source: "note" } }));
+  const indexed = await withClient((c) => c.request("tools/call", { name: "ctx_index", arguments: { content: "x marks the note", source: "note" } }));
+  valid.sourceId.sourceId = Number(indexed.content[0].text.match(/sourceId:(\d+)/)[1]);
   const results = {};
   for (const [key, input] of Object.entries(valid)) {
     const reply = await withClient((c) => c.request("tools/call", { name: "ctx_search", arguments: input }));

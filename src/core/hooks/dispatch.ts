@@ -572,7 +572,7 @@ async function postReplace(ev: CanonicalHookEvent, row: AdapterRow, project: Pro
   // D-CC-POINTER-2: on claude-code the search.mjs twin comes on top of that bound (two absolute paths, about 120-250 B).
   // D-HA-GEMINI-HINT-1: a second query of the prompt words the output holds, so the call returns the asked line.
   const handleLine = caller.ctx
-    ? REPLACE_HANDLE_LINE(intent, handle, result.bytes, row.toolNamePrefix, askedWords(intent, prompt, text))
+    ? REPLACE_HANDLE_LINE(intent, sourceId, result.bytes, row.toolNamePrefix, askedWords(intent, prompt, text))
     : SUBAGENT_HANDLE_LINE(handle, result.bytes, caller.read);
   const budget = replaceBudget(handleLine, moreLine(intent, label));
   // D-CC-POINTER-2 (#1358): on the claude-code row a caller with a shell also gets the MCP-free search.mjs call,

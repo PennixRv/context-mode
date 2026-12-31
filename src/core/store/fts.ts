@@ -8,7 +8,7 @@
 import { CtxError } from "../contracts/errors.ts";
 import { DECISION_SOURCE, ECHO_MAX_BYTES, INDEX_WRITE_CHUNK, LABEL_PREVIEW_BYTES, MEMORY_LABEL_PREFIX, RECALL_QUERY_MAX_TERMS, RRF_K, SNIPPET_MAX_BYTES, SOURCE_HANDLE_MAX_DIGITS } from "../contracts/constants.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import type { Chunk, DbHandle, Hit, ProjectContext, SearchScope, SourceRow, TimelineRow, UnitCandidate } from "../contracts/types.ts";
+import type { Chunk, DbHandle, Hit, ProjectContext, SearchScope, SourceRow, TimelinePosition, TimelineRow, UnitCandidate } from "../contracts/types.ts";
 import { withWrite } from "./db.ts";
 import { FTS_TOKENIZE } from "./schema.ts";
 import { buildSnippet, snippetTerms } from "./snippet.ts";
@@ -499,12 +499,12 @@ const TL_SCOPE = `
 
 const TL_EVENTS = `
 WITH e AS (
-  SELECT seq, kind, key, path, body, created_at FROM events
+  SELECT seq, session_id, kind, key, path, body, created_at FROM events
   WHERE created_at > :after${TL_SCOPE}
     AND :source_id IS NULL
     AND (:source IS NULL OR kind = :source)
 )
-SELECT seq, kind, key, path, body, created_at FROM e
+SELECT seq, session_id, kind, key, path, body, created_at FROM e
 WHERE created_at <= IFNULL((SELECT created_at FROM e ORDER BY created_at, seq LIMIT 1 OFFSET :off), created_at)
 ORDER BY created_at ASC, seq ASC`;
 
@@ -533,12 +533,12 @@ SELECT EXISTS(SELECT 1 FROM events WHERE created_at > :after${TL_SCOPE} AND :sou
                  AND (:source_id IS NULL OR id = :source_id)
                  AND label <> :reserved) AS more`;
 
-interface EventTlRow { seq: number; kind: string; key: string | null; path: string | null; body: string | null; created_at: number; }
+interface EventTlRow { seq: number; session_id: string; kind: string; key: string | null; path: string | null; body: string | null; created_at: number; }
 interface SourceTlRow { id: number; label: string; created_ts: number; }
 
 // Rule 5: timestamp asc; journal rows (seq asc) before rows without seq at one timestamp; then
 // content rows by sourceId asc; then auto-memory rows by path asc. Same input, same order.
-function timelineOrder(a: TimelineRow, b: TimelineRow): number {
+function timelineOrder(a: TimelinePosition, b: TimelinePosition): number {
   if (a.ts !== b.ts) return a.ts - b.ts;
   const ca = a.seq !== null ? 0 : a.sourceId !== null ? 1 : 2;
   const cb = b.seq !== null ? 0 : b.sourceId !== null ? 1 : 2;
@@ -565,6 +565,7 @@ export function ftsQueryTimeline(
   source: string | undefined,
   memory: TimelineRow[],
   sourceId?: number,
+  cursor?: TimelinePosition | null,
 ): { rows: TimelineRow[]; more: boolean } {
   const filter = {
     scope,
@@ -573,14 +574,26 @@ export function ftsQueryTimeline(
     source: source ?? null,
     source_id: sourceId ?? null,
   };
-  const from = after ?? -1;
+  const from = cursor?.ts ?? after ?? -1;
   const reserved = DECISION_SOURCE;
   const off = limit - 1;
   const merged: TimelineRow[] = [];
 
-  for (const e of db.raw.prepare(TL_EVENTS).all({ ...filter, after: from, off }) as unknown as EventTlRow[]) {
+  // The legacy store call keeps whole timestamp groups; tool pages use exact row positions.
+  const bounded = cursor !== undefined;
+  const origin = cursor?.seq != null ? 0 : cursor?.sourceId != null ? 1 : 2;
+  const position = cursor?.seq ?? cursor?.sourceId ?? 0;
+  const pageArgs = { ...filter, after: from, origin, position, limit: limit + 1 };
+  const events = bounded ? db.raw.prepare(`
+SELECT seq, session_id, kind, key, path, body, created_at FROM events
+WHERE (created_at > :after OR (created_at = :after AND :origin = 0 AND seq > :position))${TL_SCOPE}
+  AND :source_id IS NULL AND (:source IS NULL OR kind = :source)
+ORDER BY created_at, seq LIMIT :limit`).all(pageArgs)
+    : db.raw.prepare(TL_EVENTS).all({ ...filter, after: from, off });
+  for (const e of events as unknown as EventTlRow[]) {
     merged.push({
       origin: "session",
+      sessionId: e.session_id,
       ts: Number(e.created_at),
       seq: Number(e.seq),
       sourceId: null,
@@ -590,7 +603,13 @@ export function ftsQueryTimeline(
     });
   }
 
-  const srcRows = db.raw.prepare(TL_SOURCES).all({ ...filter, after: from, off, reserved }) as unknown as SourceTlRow[];
+  const srcRows = (bounded ? db.raw.prepare(`
+SELECT id, label, created_ts FROM sources
+WHERE (created_ts > :after OR (created_ts = :after AND (:origin < 1 OR (:origin = 1 AND id > :position))))${TL_SCOPE}
+  AND (:source_id IS NULL OR id = :source_id) AND (:source IS NULL OR label = :source)
+  AND label <> :reserved
+ORDER BY created_ts, id LIMIT :limit`).all({ ...pageArgs, reserved })
+    : db.raw.prepare(TL_SOURCES).all({ ...filter, after: from, off, reserved })) as unknown as SourceTlRow[];
   if (srcRows.length > 0) {
     const bodies = new Map<number, string>();
     const ids = JSON.stringify(srcRows.map((r) => Number(r.id)));
@@ -599,18 +618,19 @@ export function ftsQueryTimeline(
     }
     for (const r of srcRows) {
       const id = Number(r.id);
-      merged.push({ origin: "content", ts: Number(r.created_ts), seq: null, sourceId: id, path: null, label: r.label, text: bodies.get(id) ?? "" });
+      merged.push({ origin: "content", sessionId: null, ts: Number(r.created_ts), seq: null, sourceId: id, path: null, label: r.label, text: bodies.get(id) ?? "" });
     }
   }
 
   for (const m of memory) {
     // D-MEMORY-SOURCE-1: a source names a memory file by its label or by its shown form ("memory AGENTS.md").
-    if (m.ts > from && (source === undefined || m.label === source || MEMORY_LABEL_PREFIX + m.label === source)) merged.push(m);
+    if ((cursor ? timelineOrder(m, cursor) > 0 : m.ts > from)
+        && (source === undefined || m.label === source || MEMORY_LABEL_PREFIX + m.label === source)) merged.push(m);
   }
 
   merged.sort(timelineOrder);
   let end = Math.min(limit, merged.length);
-  if (end > 0) {
+  if (!bounded && end > 0) {
     const last = merged[end - 1].ts;
     while (end < merged.length && merged[end].ts === last) end++;
   }
@@ -710,13 +730,18 @@ export interface SourcePick {
 
 function namedId(db: DbHandle, label: string): number | null {
   const rows = stmt(db.raw, "SELECT id FROM sources WHERE label = ? ORDER BY id DESC LIMIT 2").all(label) as Array<{ id: number }>;
-  if (rows.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous label " + JSON.stringify(label) + "; use an exact source handle such as " + rows.map((r) => sourceHandle(Number(r.id))).join(" or ") });
+  if (rows.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous label " + JSON.stringify(label) + "; search an exact sourceId: " + rows.map((r) => Number(r.id)).join(" or ") });
   return rows.length === 0 ? null : Number(rows[0].id);
 }
 
 function labelOfId(db: DbHandle, id: number): string | null {
   const row = stmt(db.raw, "SELECT label FROM sources WHERE id = ?").get(id) as { label: string } | undefined;
   return row === undefined ? null : row.label;
+}
+
+export function pickSourceId(db: DbHandle, id: number): SourcePick | null {
+  const label = labelOfId(db, id);
+  return label === null ? null : { label, id, via: "handle", other: null };
 }
 
 // D-LABEL-HANDLE-1 (replaces the order of D-CR3-HANDLE-1): the source a `source` argument names, in this order:
@@ -739,7 +764,7 @@ export function pickSource(db: DbHandle, source: string, suffix = true): SourceP
     const prefix = named + LABEL_SUFFIX_SEP;
     const rows = stmt(db.raw, "SELECT id, label FROM sources WHERE substr(label, 1, ?) = ? ORDER BY id DESC").all(prefix.length, prefix) as Array<{ id: number; label: string }>;
     const matches = rows.filter((r) => r.label.lastIndexOf(LABEL_SUFFIX_SEP) === named.length);
-    if (matches.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous source prefix " + JSON.stringify(source) + "; use an exact source handle" });
+    if (matches.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous source prefix " + JSON.stringify(source) + "; search an exact sourceId" });
     if (matches.length === 1) return { label: matches[0].label, id: Number(matches[0].id), via: "suffix", other: null };
   }
   return { label: source, id: null, via: "none", other: null };
@@ -749,7 +774,7 @@ export function pickSource(db: DbHandle, source: string, suffix = true): SourceP
 export function collisionLine(value: string, pick: SourcePick): string | null {
   if (pick.other === null || pick.id === null) return null;
   return "Source " + JSON.stringify(value) + ": used the label " + shownLabel(pick.label, null) + " (" + sourceHandle(pick.id) + "); handle " +
-    sourceHandle(pick.other.id) + " is " + shownLabel(pick.other.label, null) + (isLongLabel(pick.other.label) ? ", search it by its full label." : ", search it with source:" + JSON.stringify(pick.other.label) + ".");
+    sourceHandle(pick.other.id) + " is " + shownLabel(pick.other.label, null) + ", search it with sourceId:" + pick.other.id + ".";
 }
 
 /** D-LABEL-HANDLE-2: the byte page [start, end) of a label, both ends on a whole code point. */
@@ -810,7 +835,7 @@ export function shownLabel(label: string, id: number | null): string {
 export function indexedLabelLine(label: string, id: number): string {
   if (!isLongLabel(label)) return "Label: " + label;
   return "Its label (" + groupDigits(Buffer.byteLength(label, "utf8")) + " B): " + headBytes(label, LABEL_PREVIEW_BYTES) +
-    "\u2026; ctx_search({queries:[], source:" + JSON.stringify(sourceHandle(id)) + "}) reads it whole.";
+    "\u2026; ctx_search({queries:[], sourceId:" + id + "}) reads it whole.";
 }
 
 /** D-LABEL-HANDLE-2: the `source` value a reply hands back (a cursor): the label, or the handle of a long one. */

@@ -3,9 +3,11 @@
     "queries": false,
     "scope": false,
     "source": false,
+    "sourceId": false,
     "offset": false,
     "sort": false,
     "after": false,
+    "cursor": false,
     "zeroTimeline": false,
     "zeroRelevance": false
   }

@@ -138,7 +138,7 @@ export function selectChunksInMemory(chunks: Chunk[], intent: string, budget: nu
 1. Read all chunks for `sourceId` in `ord` order (store-level read, same connection as caller).
 2. Score each chunk against `intent` with BM25 (reuse `ftsQuery`'s scoring path against a single-source filter — this module does not re-implement BM25 math a second time; it asks `store` to rank the chunk set it already owns). `selectChunksInMemory` scores the same way over its in-memory `chunks` argument, using the same BM25 implementation `store` exports for ranking a plain text set, not a table query.
 3. Lazy greedy selection, same shape as the compaction selector in `tools-session` (PRD §11, "shares its greedy shape ... not its scoring formula"): sort candidate chunks by score descending; add whole chunks in that order while `runningBytes + chunk.bytes <= budget`; stop at the first chunk that would exceed `budget` — do not cut inside it.
-4. `more`: if any chunk was skipped because it did not fit, `more = "ctx_search({queries:[intent], source:\"<label>\"})"`; else `more = null`.
+4. `more`：若有完整 chunk 未能放入预算，数据库形式返回 `ctx_search({queries:[intent], sourceId:<准确 ID>})`；内存形式仍引用调用者将要存储的标签。`sourceId` 不经过人工标签解析，不会被恰好名为 `s1` 的标签抢占。无省略则 `more = null`。
 5. `text` = the selected chunks' text, joined in their original `ord` order (not score order — reading order stays stable even though selection order was by score).
 
 **Errors:** none; a source with zero chunks returns `{text: "", more: null}`.
@@ -149,26 +149,26 @@ export function selectChunksInMemory(chunks: Chunk[], intent: string, budget: nu
 
 ```ts
 export const ctxSearchSchema: ZodType<CtxSearchInput>;
-export interface CtxSearchInput { queries: string[]; scope?: SearchScope; source?: string; offset?: number; sort?: "relevance" | "timeline"; after?: number; }
+export interface CtxSearchInput { queries: string[]; scope?: SearchScope; source?: string; sourceId?: number; offset?: number; sort?: "relevance" | "timeline"; after?: number; cursor?: string; }
 export const ctxSearch: ToolDef<CtxSearchInput> = { name: "ctx_search", readOnly: true, ... };
 ```
 
 **`sort` (ADR-0009 §8, Memory-R6):** `sort = input.sort ?? "relevance"`.
 - `"relevance"`: unchanged — ContentStore only, within `scope`, BM25-ranked, session-first tie-break (step 5 below).
-- `"timeline"`: merge ContentStore + SessionDB + auto-memory, each fetched at the full page size *before* merging (never clip a single source first), normalize every timestamp to one shape, sort ascending, tie-break by `seq` ascending, then cut the merged list to the page size. `scope` filters all three sources identically. `after` (M18: epoch-ms timestamp cursor, not a `seq` — present only in `"timeline"` mode) drops every row with timestamp ≤ `after`; a page never ends inside a group of equal timestamps, it extends to the end of that group even if the group runs past `OUTPUT_CAP`'s usual page size, so no row is ever skipped between pages.
+- `"timeline"`：合并 ContentStore、SessionDB 和 auto-memory；每个数据库来源最多取得完整页及一条后继，再按时间戳、journal seq、content sourceId、memory path 排序。`scope` 保持原义，numeric `after` 仍是排除该时间及更早行的 epoch-ms 下界，不解释为 seq。返回的 `cursor` 保存最后实际交付行的时间及原行身份，允许在同时间戳组内续页；不与非零 `after` 或 `offset` 混用，也不用于 relevance。逐行预算为续页指针留空间，首个大组不会使正文或指针被尾部裁掉。单行首行过长时显式标记为缩短的时间线预览并给出原 journal seq、indexed source/chunk 或 memory path；它不代表完整原文。store 的旧调用形式仍保留整组返回，原生工具使用有界行游标；不新增数据库。
 
 **Constants used:** `OUTPUT_CAP = 16384`. Page size: `SEARCH_PAGE_SIZE = 20` hits (Assumption A4).
 
 **Zod schema, exact (DECISIONS-r9 V23):** `offset` and `after` are each `z.number().int().nonnegative().optional()`; `queries` is `z.array(z.string())` (an empty array is valid input, not rejected by the schema — step 9 below handles the zero-query case in the reply text, it is not a schema error). A negative or non-integer `offset`/`after` (e.g. `-1`) fails zod validation and the SDK returns `isError: true` on its own; this module adds no second check for the same thing. Golden case GP5: `{offset:-1, after:-1, queries:[]}` is `isError: true` from zod, never a thrown exception.
 
 **Steps (`handler(input, ctx)`):**
-1. Zod schema rejects any key other than `queries`, `scope`, `source`, `offset`, `sort`, `after` — the SDK's own unknown-key rejection is what produces `isError` `UNKNOWN_FIELD` (Q19); this module does not add a second check for the same thing.
+1. Zod schema rejects any key other than `queries`, `scope`, `source`, `sourceId`, `offset`, `sort`, `after`, `cursor` — the SDK's own unknown-key rejection is what produces `isError` `UNKNOWN_FIELD` (Q19); this module does not add a second check for the same thing.
 2. `scope = input.scope ?? "worktree"` (Q6 default).
 3. `offset = input.offset ?? 0`.
 4. Open DB read-only (`openDb(ctx.project, {readOnly:true})`).
 5. For each string in `queries` (in array order), call `ftsQuery(db, q, scope, ctx.project, ctx.sessionId, SEARCH_PAGE_SIZE, offset)`. Each call returns `Hit[]` ranked by one rule (M19): current session first, then score descending (BM25, or RRF for `scope:"project"`), then newest first (`seq` descending; content rows by `sourceId` descending), then `ord` ascending. When `scope` is `"project"` and the caller wants cross-session relevance (not `sort:"timeline"`), fuse the BM25 rank list with a SessionDB recency rank list by Reciprocal Rank Fusion (`1/(RRF_K+rank)` per list, summed — `RRF_K` is the name from `00-architecture.md` §3.2, no literal here, M20) rather than a second weighted score — ADR-0009 §8/§9, research doc §4. No MMR step (M24): measured no gain; about 2× latency at p50, equal at p95 (DECISIONS-r7, `https://github.com/mksglu/context-mode/blob/274600e2ffab843e89c1dfa09b0d649e650c962f/tickets/memory-retrieval/eval/results.md`).
 6. Deduplicate: a `Hit` whose `(sourceId, ord)` pair was already returned by an earlier query **in this same call** is dropped from the later query's result (ADR text "An identical chunk returned by two queries inside the same batch call is deduped, not only across separate calls" — this module's own call also dedupes across its own `queries` array, which is the same rule applied one level down).
-7. If `input.source` is set, resolve it once to one source ID (a unique label remains compatible; ambiguous labels are rejected). Carry that ID into candidate ranking, fallback listing, JSON rows, timeline, source counts and paging, while retaining the requested session/worktree/project scope. Do not broaden an exact ID back to all rows with the same label.
+7. `source` 保留人工标签优先、短 handle 其次的既有合同，歧义标签仍拒绝。自动续读使用可选正整数 `sourceId`，按原数据库 ID 直接定位；不与非空 `source` 混用，不存在的 ID 明确拒绝。准确 ID 贯穿候选排名、fallback、JSON、timeline、计数和续页，仍受原 session/worktree/project 范围约束，不能退回同名标签集合。长 journal 行原文指针同时携带实际 `session` 和 `seq`，跨会话读取也能沿原 ctx_resume 合同取得完整正文。
 8. For every surviving `Hit`, build its `snippet` by calling `store`'s `highlight()`:
    - `highlight()` builds the snippet as one contiguous slice of the stored chunk text (D-SEARCH-7 (`impl/DEVIATIONS.md`, `https://github.com/mksglu/context-mode/blob/274600e2ffab843e89c1dfa09b0d649e650c962f/docs/v2/spikes/search/DIAGNOSIS.md` section 8); was clip-then-escape, M21 and #341). The chunk splits into blocks (fenced code, paragraphs); the block with the best BM25-style score of the query terms is the window, and whole neighbour blocks join while they fit. Prose budget `SNIPPET_MAX_BYTES` (800 B, M21). A window that holds a fenced block may use `SNIPPET_CODE_MAX_BYTES` (2048 B). A fence over 2048 B returns its best whole lines with the fence lines and `[lines a-b of N]`.
    - `highlight()` does not entity-encode. The reply shows code as stored: no `&lt;`, `&gt;`, `&amp;` (the #341 case was an `innerHTML` render path; v2 has no HTML render path). The clip is code-point safe. Loss: replies are larger (fixtures Part 2: 44,456 B -> 50,588 B, +14%; DIAGNOSIS section 8).

@@ -13,6 +13,7 @@ proves it cuts nothing real: the budget math keeps head, chunks and pointer unde
 | Site | Kind | Full content stored and reachable | Verdict |
 |---|---|---|---|
 | src/core/tools/search.ts:43 | capBytes final guard | Search reads the index. Whole chunks only, paging line names the next call. Oversize query is not echoed in the reply. | lossless |
+| src/core/tools/search.ts:403 | capBytes timeline preview | Only an oversized first row preview is shortened, with an explicit original-content locator: journal `ctx_resume({session, seq})`, exact indexed sourceId and chunk #0, or the memory file path. The complete row remains in its source; the stable timeline cursor advances to the next row without losing same-timestamp successors. | lossless |
 | src/core/tools/execute.ts:161 | capBytes final guard | Output is indexed first; reply = head + whole chunks + `ctx_search(...)` pointer. Pointer cannot exceed cap (a long intent shows as `...`). | lossless |
 | src/core/tools/stats.ts:93 | capBytes final guard | Fixed-size table; size is bounded by the agent count, far under OUTPUT_CAP (test). Nothing is dropped. | lossless |
 | src/core/tools/batch.ts:266 | capBytes final guard | Every command output is indexed; each query gets a share of whole chunks; footer pointer fixed. A long query is named `query N`. | lossless |

@@ -389,7 +389,7 @@ describe("PRD-v2 section 10: dispatch, replace and handle line (GP3, GP6)", () =
     const src = query("SELECT id, label, bytes_total FROM sources WHERE session_id = ?", p.session_id);
     assert.equal(src.length, 1);
     // D-CR3-HANDLE-1: the more line names the stored source by its short id (ctx_search resolves it to the label).
-    assert.ok(replaced.slice(more).includes(JSON.stringify("s" + Number(src[0].id).toString(36))), "the more line names the source id");
+    assert.ok(replaced.slice(more).includes("sourceId:" + src[0].id), "the more line names the source id");
     assert.ok(src[0].bytes_total >= Buffer.byteLength(text) - 1, "the whole output is indexed, nothing cut");
     // The full output is findable: a chunk the replace dropped comes back from ctx_search, by a line only it holds.
     const all = chunkText(text, "text", REPLACE_CHUNK_BYTES);
@@ -814,7 +814,7 @@ describe("PRD-v2 section 10: dispatch, replace and handle line (GP3, GP6)", () =
     const nl = replaced.lastIndexOf("\n");
     assert.ok(nl > 0, "a body, then the handle line");
     const intent = p.tool_input.description ?? p.tool_input.command;
-    const golden = CCP + "ctx_search({queries:[" + JSON.stringify(intent) + "], source:" + JSON.stringify(id) + "}) searches the whole output (" + Buffer.byteLength(text) + " B).";
+    const golden = CCP + "ctx_search({queries:[" + JSON.stringify(intent) + "], sourceId:" + src[0].id + "}) searches the whole output (" + Buffer.byteLength(text) + " B).";
     // D-CC-POINTER-2 (#1358): the claude-code line then names the MCP-free search.mjs call; it sits outside the
     // selection budget, so the body is the same as before and the bound grows by the twin only.
     const twin = SEARCH_TWIN_LINE(join(dirname(process.argv[1]), SEARCH_WRAPPER_FILE), id, intent, realpathSync.native(repo));
@@ -834,7 +834,7 @@ describe("PRD-v2 section 10: dispatch, replace and handle line (GP3, GP6)", () =
     const src = query("SELECT id FROM sources WHERE session_id = ?", p.session_id);
     assert.equal(src.length, 1);
     const last = replaced.slice(replaced.lastIndexOf("\n") + 1);
-    assert.ok(last.includes(", source:" + JSON.stringify("s" + Number(src[0].id).toString(36)) + "})"), last);
+    assert.ok(last.includes(", sourceId:" + src[0].id + "})"), last);
     assert.ok(last.includes("searches the whole output (" + Buffer.byteLength(text) + " B)."), last);
   });
 
@@ -868,7 +868,7 @@ describe("PRD-v2 section 10: dispatch, replace and handle line (GP3, GP6)", () =
     assert.ok(nl > 0, "a body, then the handle line");
     const intent = p.tool_input.description;
     const twin = SEARCH_TWIN_LINE(join(dirname(process.argv[1]), SEARCH_WRAPPER_FILE), id, intent, realpathSync.native(repo));
-    assert.equal(replaced.slice(nl + 1), CCP + "ctx_search({queries:[" + JSON.stringify(intent) + "], source:" + JSON.stringify(id) + "}) searches the whole output (" + Buffer.byteLength(text) + " B)." + twin);
+    assert.equal(replaced.slice(nl + 1), CCP + "ctx_search({queries:[" + JSON.stringify(intent) + "], sourceId:" + src[0].id + "}) searches the whole output (" + Buffer.byteLength(text) + " B)." + twin);
     assert.ok(Buffer.byteLength(replaced.slice(0, nl)) > 0 && replaced.slice(0, nl).includes("needle target"), "the selection budget is not 0");
     const bound = REPLACE_RETURN_BYTES + Buffer.byteLength("\n" + moreLine(intent, src[0].label)) + Buffer.byteLength(twin);
     assert.ok(Buffer.byteLength(replaced) <= bound, Buffer.byteLength(replaced) + " > " + bound);
@@ -2311,7 +2311,7 @@ describe("PRD-v2 section 10: replace on the live golden payload", () => {
     assert.equal(typeof out.stdout, "string");
     // Far below the full output, and it names the indexed source so the model can search the rest.
     assert.ok(Buffer.byteLength(out.stdout) * 10 < Buffer.byteLength(full), `replaced ${Buffer.byteLength(out.stdout)} bytes`);
-    assert.ok(out.stdout.includes('source:"s'));
+    assert.ok(out.stdout.includes("sourceId:"));
     assert.ok(out.stdout.includes("ctx_search("));
   });
 });
@@ -2666,14 +2666,14 @@ describe("PRD-v2 section 10: saving on live payload shapes", () => {
     const reason = JSON.parse(out.stdout).reason;
     const hl = reason.slice(reason.lastIndexOf("\n") + 1);
     assert.ok(hl.startsWith("mcp_context-mode_ctx_search({queries:["), hl);
-    const queries = JSON.parse(hl.slice(hl.indexOf("queries:") + 8, hl.indexOf("], source:") + 1));
-    const source = JSON.parse(hl.slice(hl.indexOf("source:") + 7, hl.indexOf("})")));
+    const queries = JSON.parse(hl.slice(hl.indexOf("queries:") + 8, hl.indexOf("], sourceId:") + 1));
+    const sourceId = Number(hl.slice(hl.indexOf("sourceId:") + 9, hl.indexOf("})")));
     const project = resolveProject("gemini", { env, argv: [], cwd: repo });
     const ctx = { project, sessionId: "g1", turn: 1, signal: new AbortController().signal };
     // The output is over SYNC_INDEX_MAX_BYTES, so its chunks are written detached: wait for them, then assert.
     let text = "";
     for (const end = Date.now() + 5000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
-      text = (await ctxSearch.handler({ queries, source }, ctx)).text;
+      text = (await ctxSearch.handler({ queries, sourceId }, ctx)).text;
       if (text.includes("QX-7731-ZETA")) break;
     }
     assert.ok(text.includes("FATAL disk quota code=QX-7731-ZETA"), hl + "\n" + text.slice(0, 400));
@@ -2927,9 +2927,9 @@ describe("PRD-v2 section 10: host tool names in hook output", () => {
 
   test("REPLACE_HANDLE_LINE and renderState take the host prefix; the intent is never rewritten", () => {
     const p = "mcp_context-mode_";
-    const line = REPLACE_HANDLE_LINE("grep ctx_search notes", "s1", 9, p);
-    assert.equal(line, p + 'ctx_search({queries:["grep ctx_search notes"], source:"s1"}) searches the whole output (9 B).');
-    assert.equal(REPLACE_HANDLE_LINE("q", "s1", 9), 'ctx_search({queries:["q"], source:"s1"}) searches the whole output (9 B).');
+    const line = REPLACE_HANDLE_LINE("grep ctx_search notes", 1, 9, p);
+    assert.equal(line, p + 'ctx_search({queries:["grep ctx_search notes"], sourceId:1}) searches the whole output (9 B).');
+    assert.equal(REPLACE_HANDLE_LINE("q", 1, 9), 'ctx_search({queries:["q"], sourceId:1}) searches the whole output (9 B).');
     const rows = [{
       seq: 1, session_id: "s1", worktree: "/w", agent: "gemini", kind: "prompt", tool: null, key: null, path: null, ok: 1,
       exit_code: null, bytes: 0, body: "fix the login test", turn: 1, sandbox_bytes: 0, returned_bytes: 0, created_at: 0, accessed_at: 0,

@@ -14,7 +14,7 @@ import { capBytes } from "../sandbox/cap.ts";
 import { safeFetch } from "../sandbox/fetch.ts";
 import { unknownField } from "./search.ts";
 import { closeDb, openDb } from "../store/db.ts";
-import { indexedLabelLine, pathLabel, shownLabel, sourceHandle } from "../store/fts.ts";
+import { indexedLabelLine, pathLabel, shownLabel } from "../store/fts.ts";
 import { indexText, storeText, type ChunkKind } from "../index/text.ts";
 import { hasMdStructure } from "../index/chunk.ts";
 import { htmlToReadable } from "../index/html-text.ts";
@@ -142,7 +142,7 @@ async function handler(input: CtxIndexInput, ctx: ToolContext): Promise<ToolRepl
           if (readable !== undefined) {
             const rawLabel = it.label + RAW_LABEL_SUFFIX;
             const raw = storeText(db, ctx.project, ctx.sessionId, it.sourceKind, rawLabel, text, "text");
-            notes.push("Raw HTML kept as \"" + rawLabel + "\" (" + raw.chunks + " chunk(s)); pass it as `source` to search the markup.");
+            notes.push("Raw HTML kept as \"" + rawLabel + "\" (" + raw.chunks + " chunk(s)); use sourceId:" + raw.sourceId + " to search the markup.");
             lastId = raw.sourceId;
             if (readable.words === 0 || readable.sparse) {
               notes.unshift("No readable text found in " + it.label + " (the page is client-rendered or empty); nothing was added to default search.");
@@ -169,7 +169,7 @@ async function handler(input: CtxIndexInput, ctx: ToolContext): Promise<ToolRepl
     // shown as its byte size and a short head (indexedLabelLine). Many sources (a folder) -> the folder label.
     const head = "Indexed " + sources + " source(s), " + chunks + " chunk(s) from ";
     const first = sources === 1 && lastId > 0
-      ? head + sourceHandle(lastId) + ". " + indexedLabelLine(from, lastId)
+      ? head + "sourceId:" + lastId + ". " + indexedLabelLine(from, lastId)
       : head + shownLabel(from, null) + ".";
     const line = [first, ...notes].join("\n");
     return {

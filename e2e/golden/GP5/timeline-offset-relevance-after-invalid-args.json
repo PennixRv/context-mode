@@ -3,7 +3,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Invalid argument offset. Fix: drop offset; page a timeline with \"after\"."
+        "text": "Invalid argument offset. Fix: drop offset; continue a timeline with its returned \"cursor\"."
       }
     ],
     "isError": true

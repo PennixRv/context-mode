@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 
 import { spawnBundle } from "../harness/mcp-client.mjs";
 import { normalize } from "../harness/normalize.mjs";
+import { checkGolden } from "../harness/golden.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -50,7 +51,7 @@ test("[M2] GP2/tool-description-token-budget", async () => {
   const { client, list } = await handshake();
   await client.close();
   const perTool = list.tools.map((t) => ({ name: t.name, len: t.description.length }));
-  assert.deepStrictEqual(normalize({ perTool }), loadGolden("tool-description-token-budget"));
+  checkGolden("GP2", "tool-description-token-budget", normalize({ perTool }));
 });
 
 test("[M2] GP2/tool-schema-timeout-unit", async () => {

@@ -126,7 +126,7 @@ function sourceLabel(code: string): string {
 }
 
 // Same text as select.ts moreLine; reserved in the budget so the reply always ends with it (D-M2-6).
-function moreReserve(intent: string, label: string): number {
+function moreReserve(intent: string, label: string | number): number {
   return Buffer.byteLength(moreLine(intent, label), "utf8");
 }
 
@@ -157,11 +157,12 @@ async function finish(input: ExecuteInput, ctx: ToolContext, r: RunResult, exitC
   // D-EXEC-PREVIEW-1: output that does not fit OUTPUT_CAP gets a preview of EXEC_PREVIEW_BYTES; a small
   // output with an intent keeps the whole OUTPUT_CAP budget.
   const label = sourceLabel(input.code);
-  const budget = (fits ? OUTPUT_CAP : EXEC_PREVIEW_BYTES) - Buffer.byteLength(head, "utf8") - 2 - moreReserve(intent, label);
   const db = await openDb(ctx.project);
   let picked: { text: string; more: string | null };
   try {
     const { sourceId } = indexText(db, ctx.project, ctx.sessionId, label, combined, "text");
+    const budget = (fits ? OUTPUT_CAP : EXEC_PREVIEW_BYTES) - Buffer.byteLength(head, "utf8") - 2
+      - moreReserve(intent, sourceId);
     picked = selectChunks(db, sourceId, intent, budget);
   } finally {
     closeDb(db);

@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { readAutoMemory } from "../src/core/index/auto-memory.ts";
 import { ctxSearch, ctxSearchSchema } from "../src/core/tools/search.ts";
+import { ctxResume } from "../src/core/tools/resume.ts";
 import { rankTexts, ftsInsert, deleteSourceChunks, ftsQuery, ftsQueryTimeline, highlight, porterRankSql } from "../src/core/store/fts.ts";
 import { chunkText } from "../src/core/index/chunk.ts";
 import * as C from "../src/core/contracts/constants.ts";
@@ -1168,6 +1169,16 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           assert.equal(rows[3].sourceId, c1);
           assert.equal(rows[1].seq, s2);
           assert.equal(more, false);
+          const delivered = [];
+          let cursor = null;
+          for (let i = 0; i < rows.length; i++) {
+            const page = ftsQueryTimeline(db, "project", project, "s1", 1, null, undefined, memory, undefined, cursor);
+            assert.equal(page.rows.length, 1);
+            delivered.push(...page.rows);
+            cursor = page.rows[0];
+            assert.equal(page.more, i + 1 < rows.length);
+          }
+          assert.deepEqual(delivered, rows);
         } finally {
           closeDb(db);
           rmSync(root, { recursive: true, force: true });
@@ -1761,7 +1772,7 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           const ix = await ctxIndex.handler({ path: "nested/notes.md" }, ctx);
           await ctxIndex.handler({ path: "other.md" }, ctx);
           // D-LABEL-HANDLE-1: the reply names the source's own handle, then its label.
-          assert.ok(ix.text.includes("from s1. Label: nested/notes.md"), ix.text);
+          assert.ok(ix.text.includes("from sourceId:1. Label: nested/notes.md"), ix.text);
           assert.equal(ix.text.includes("\\"), false, "no backslash in the reply: " + ix.text);
           for (const source of ["nested/notes.md", "nested\\notes.md"]) {
             const out = await ctxSearch.handler({ queries: ["labelzedtoken"], source }, ctx);
@@ -1881,6 +1892,62 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
         assert.equal(ctxSearch.readOnly, true);
       });
 
+      test("timeline cursor completes a large first timestamp group without losing its paging line", async () => {
+        const root = mkdtempSync(join(tmpdir(), "cm-timeline-group-"));
+        try {
+          const ctx = ctxFor(root);
+          const names = Array.from({ length: 75 }, (_, i) => "row-" + String(i).padStart(3, "0"));
+          await seed(ctx, names.map((label) => ({ sessionId: "s1", worktree: root, label,
+            text: label + " " + "中".repeat(700), createdAt: 1000 })));
+          const seen = [];
+          let cursor;
+          for (let page = 0; page < names.length; page++) {
+            const out = await ctxSearch.handler({ queries: [], sort: "timeline", cursor }, ctx);
+            assert.equal(out.isError, false, out.text);
+            assert.ok(Buffer.byteLength(out.text) <= C.OUTPUT_CAP);
+            seen.push(...Array.from(out.text.matchAll(/\] (row-\d+) /g), (m) => m[1]));
+            const next = out.text.split("\n").find((line) => line.startsWith("more: "));
+            if (!next) break;
+            const quoted = next.match(/cursor:("(?:\\.|[^"\\])*")/)[1];
+            const previous = cursor;
+            cursor = JSON.parse(quoted);
+            assert.notEqual(cursor, previous);
+          }
+          assert.deepEqual(seen, names);
+          const after = await ctxSearch.handler({ queries: [], sort: "timeline", after: 1000 }, ctx);
+          assert.match(after.text, /^No hits/);
+          for (const bad of [{ sort: "relevance", cursor }, { sort: "timeline", cursor, after: 1 },
+            { sort: "timeline", cursor: "broken" }, { sort: "timeline", cursor: '[1000,"session","wrong"]' }]) {
+            assert.equal((await ctxSearch.handler({ queries: [], ...bad }, ctx)).isError, true);
+          }
+        } finally { rmSync(root, { recursive: true, force: true }); }
+      });
+
+      test("timeline long row marks the preview and preserves the exact original journal locator", async () => {
+        const root = mkdtempSync(join(tmpdir(), "cm-timeline-long-"));
+        try {
+          const ctx = ctxFor(root);
+          const db = await openDb(ctx.project);
+          let seq;
+          try {
+            seq = appendEvent(db, { session_id: "s1", worktree: root, agent: "claude-code", kind: "cmd",
+              tool: "Bash", key: null, path: null, ok: 1, exit_code: 0, bytes: 40000, body: "中".repeat(15000),
+              turn: 1, sandbox_bytes: 0, returned_bytes: 0 });
+            db.raw.prepare("UPDATE events SET created_at = 1000 WHERE seq = ?").run(seq);
+          } finally { closeDb(db); }
+          await seed(ctx, [{ sessionId: "s1", worktree: root, label: "after-long", text: "next row", createdAt: 1000 }]);
+          const out = await ctxSearch.handler({ queries: [], sort: "timeline" }, ctx);
+          assert.equal(out.isError, false, out.text);
+          assert.ok(Buffer.byteLength(out.text) <= C.OUTPUT_CAP);
+          assert.ok(out.text.includes('Timeline preview shortened; original: ctx_resume({session:"s1", seq:' + seq + "})"));
+          assert.ok(!out.text.includes("�"));
+          const cursor = JSON.parse(out.text.match(/cursor:("(?:\\.|[^"\\])*")/)[1]);
+          const next = await ctxSearch.handler({ queries: [], sort: "timeline", cursor }, ctx);
+          assert.match(next.text, /after-long/);
+          assert.ok(!next.text.includes("more: "));
+        } finally { rmSync(root, { recursive: true, force: true }); }
+      });
+
       test("ctxSearch with an empty array of queries never throws (schema allows [])", async () => {
         const root = mkdtempSync(join(tmpdir(), "cm-se-"));
         try {
@@ -1889,6 +1956,29 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
+      });
+
+      test("a long journal row from another session has a working complete original-content pointer", async () => {
+        const root = mkdtempSync(join(tmpdir(), "cm-cross-session-original-"));
+        try {
+          const ctx = ctxFor(root);
+          const body = "journal-content-" + "详细原文".repeat(5000);
+          const db = await openDb(ctx.project);
+          let seq;
+          try {
+            seq = appendEvent(db, { session_id: "other-session", worktree: root, agent: "codex", kind: "cmd",
+              tool: "Bash", key: "original", path: null, body, ok: 1, exit_code: 0, bytes: Buffer.byteLength(body),
+              turn: 1, sandbox_bytes: 0, returned_bytes: 0 });
+          } finally { closeDb(db); }
+          const out = await ctxSearch.handler({ queries: [], scope: "worktree", sort: "timeline" }, ctx);
+          assert.ok(Buffer.byteLength(out.text) <= C.OUTPUT_CAP);
+          const match = out.text.match(/ctx_resume\(\{session:("(?:\\.|[^"\\])*"), seq:(\d+)\}\)/);
+          assert.ok(match, out.text);
+          assert.equal(Number(match[2]), seq);
+          const original = await ctxResume.handler({ session: JSON.parse(match[1]), seq: Number(match[2]) }, ctx);
+          assert.equal(original.isError, false, original.text);
+          assert.equal(original.text, body);
+        } finally { rmSync(root, { recursive: true, force: true }); }
       });
 
       test("ctxSearch zero-hit reply states scope and source count, isError:false", async () => {
@@ -1947,7 +2037,7 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           const elsewhere = { ...ctx, project: { ...ctx.project, worktree: join(root, "other-wt") } };
           assert.equal((await ctxIndex.handler({ content: "alpha-token lives there", source: "notes-other" }, elsewhere)).isError, false);
           const out = await ctxSearch.handler({ queries: ["alpha-token"], source: "notes-other" }, ctx);
-          assert.ok(out.text.includes('ctx_search({queries:["alpha-token"], scope:"project", source:"notes-other"})'), out.text);
+          assert.ok(out.text.includes('ctx_search({queries:["alpha-token"], scope:"project", sourceId:1})'), out.text);
           // Scope "project" holds it: the call the reply names finds the hit.
           const proj = await ctxSearch.handler({ queries: ["alpha-token"], scope: "project", source: "notes-other" }, ctx);
           assert.equal(proj.isError, false, proj.text);
@@ -2057,9 +2147,11 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           queries: { queries: ["x"] },
           scope: { queries: ["x"], scope: "project" },
           source: { queries: ["x"], source: "note" },
+          sourceId: { queries: ["x"], sourceId: 1 },
           offset: { queries: ["x"], offset: 20 },
           sort: { queries: ["x"], sort: "timeline" },
           after: { queries: ["x"], sort: "timeline", after: 1 },
+          cursor: { queries: [], sort: "timeline", cursor: '[0,"session",1]' },
         };
         assert.deepEqual(Object.keys(ctxSearchSchema.shape).sort(), Object.keys(valid).sort());
         const root = mkdtempSync(join(tmpdir(), "cm-r6b-"));
@@ -2243,8 +2335,8 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           const second = await ctxIndex.handler({ source: "s1", content: "COLLISIONTOKEN expected literal source s1" }, c);
           const h1 = first.text.split(" from ")[1].split(".")[0];
           const h2 = second.text.split(" from ")[1].split(".")[0];
-          assert.equal(h1, "s1", first.text);
-          assert.equal(h2, "s2", second.text);
+          assert.equal(h1, "sourceId:1", first.text);
+          assert.equal(h2, "sourceId:2", second.text);
           assert.ok(second.text.includes("Label: s1"), second.text);
           const byLabel = await ctxSearch.handler({ queries: ["COLLISIONTOKEN"], source: "s1" }, c);
           assert.ok(byLabel.text.includes("COLLISIONTOKEN expected literal source s1"), byLabel.text);
@@ -2271,7 +2363,8 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           const long = "label-" + "x".repeat(17000);
           const ix = await ctxIndex.handler({ source: long, content: "LONGTOKEN retained content" }, c);
           assert.ok(Buffer.byteLength(ix.text) < 512, ix.text.length + " B");
-          const handle = ix.text.split(" from ")[1].split(".")[0];
+          const sourceId = Number(ix.text.match(/sourceId:(\d+)/)[1]);
+          const handle = "s" + sourceId.toString(36);
           assert.ok(ix.text.includes("label (17,006 B): label-x") && ix.text.includes("…"), ix.text);
           const wide = "x".repeat(100);
           for (const source of [handle, long, undefined]) {
@@ -2285,13 +2378,13 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
           // The cursor: a whole call, offsets move forward, the long label is named by its handle.
           const big = Array.from({ length: 1200 }, (_, i) => "PAGETOKEN line " + i + " " + "filler words here ".repeat(6)).join("\n");
           const ix2 = await ctxIndex.handler({ source: "big-" + "y".repeat(17000), content: big }, c);
-          const h2 = ix2.text.split(" from ")[1].split(".")[0];
+          const id2 = Number(ix2.text.match(/sourceId:(\d+)/)[1]);
           let offset = 0;
           for (let n = 0; n < 3; n++) {
-            const out = await ctxSearch.handler({ queries: ["PAGETOKEN"], source: h2, offset }, c);
+            const out = await ctxSearch.handler({ queries: ["PAGETOKEN"], sourceId: id2, offset }, c);
             assert.ok(out.text.includes("PAGETOKEN line"), out.text.slice(0, 300));
             const more = out.text.split("\n").find((l) => l.startsWith("More: "));
-            assert.ok(more !== undefined && more.endsWith("})") && more.includes('source:"' + h2 + '"'), String(more));
+            assert.ok(more !== undefined && more.endsWith("})") && more.includes("sourceId:" + id2), String(more));
             const next = Number(more.slice(more.indexOf("offset:") + 7, -2));
             assert.ok(next > offset, offset + " -> " + next);
             offset = next;
@@ -2641,7 +2734,7 @@ describe("PRD-v2 section 8: stage 1 (concurrent)", { concurrency: CONC }, () => 
         const r = await ctxBatch.handler({ commands: ["yes line | head -n 5000"], queries: ["q".repeat(9000), "w".repeat(9000)] }, ctx);
         assert.ok(B(r.text) <= C.OUTPUT_CAP);
         assert.ok(r.text.includes("## query 1") && r.text.includes("## query 2"));
-        assert.ok(r.text.endsWith("})") && r.text.includes('source:"ctx_batch:1:1"'));
+        assert.ok(r.text.endsWith("})") && r.text.includes("sourceId:1"));
       });
 
       test("[NLC] index: a huge label is stored whole and named by its handle in the reply", async (t) => {

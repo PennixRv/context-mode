@@ -113,7 +113,7 @@ describe("ADR-0018: contracts (concurrent)", { concurrency: CONC }, () => {
       DB_GONE: "context.db is gone and its WAL files are still in place. Fix: stop all writers, preserve context.db-wal and context.db-shm, and follow docs/architecture/database-recovery.md; do not start a new index over them.",
       NO_PROJECT: "Project source spawn-cwd is missing. Fix: run ctx_doctor.",
       UNKNOWN_FIELD: 'Unknown field "query". Fix: use "queries".',
-      TIMEOUT: "Timed out after 600000 ms. Fix: pass background: true.",
+      TIMEOUT: "Timed out after 600000 ms. Fix: for a long command, use ctx_execute with background:true; check prior results before retrying.",
       OUTPUT_LIMIT: "Output exceeded 16777216 bytes; the command was stopped and captured output is incomplete. Fix: filter output in the command or read in bounded pages.",
       NO_RUNTIME: "No python runtime on PATH. Fix: install it or pick another language.",
       NO_GIT_BASH: "Git Bash not found. Fix: install Git for Windows.",
@@ -179,7 +179,7 @@ describe("ADR-0018: contracts (concurrent)", { concurrency: CONC }, () => {
       assert.ok(e instanceof Error);
       assert.equal(e.code, "TIMEOUT");
       assert.deepEqual(e.vars, { ms: 1000 });
-      assert.equal(e.message, "Timed out after 1000 ms. Fix: pass background: true.");
+      assert.equal(e.message, "Timed out after 1000 ms. Fix: for a long command, use ctx_execute with background:true; check prior results before retrying.");
       assert.equal(e.toLine(), e.message);
       const bare = new CtxError("DB_GONE");
       assert.deepEqual(bare.vars, {});

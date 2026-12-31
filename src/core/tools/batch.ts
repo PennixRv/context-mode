@@ -255,15 +255,15 @@ export async function runBatch(input: unknown, ctx: ToolContext, boundMs: number
       const statusLabel = label + ":status";
       // A position page returns snippets: keep each whole status within that budget so paging loses no rows.
       const chunks = chunkText(statuses.split(LINE_SEP).join(BLOCK_SEP), "text", SNIPPET_MAX_BYTES);
-      ftsInsert(db, {
+      const statusId = ftsInsert(db, {
         projectKey: ctx.project.projectKey, sessionId: ctx.sessionId, worktree: ctx.project.worktree,
         agent: ctx.project.agent, kind: "content", label: statusLabel, bytes: bytes(statuses),
         chunkCount: chunks.length, createdAt: Date.now(),
       }, chunks);
-      statusText = summary + LINE_SEP + "Full command statuses: ctx_search({queries:[\"\"], source:" + JSON.stringify(statusLabel) + "})";
+      statusText = summary + LINE_SEP + "Full command statuses: ctx_search({queries:[\"\"], sourceId:" + statusId + "})";
     }
     // Step 8 template, `[...]` kept as written (D-M2-T11-1): the caller holds its queries.
-    const footer = "more: ctx_search({queries:[...], source:" + JSON.stringify(label) + "})";
+    const footer = "more: ctx_search({queries:[...], sourceId:" + id + "})";
     let notice: string | null;
     let showMore: boolean;
     try {

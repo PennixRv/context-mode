@@ -122,6 +122,7 @@ export type SearchSort = "relevance" | "timeline";
 export type TimelineOrigin = "content" | "session" | "memory";
 export interface TimelineRow {
   origin: TimelineOrigin;
+  sessionId: string | null; // original journal owner, required by the whole-row resume pointer
   ts: number;               // epoch ms UTC (M16: events created_at, sources created_at, memory file mtime)
   seq: number | null;       // journal seq; null for content and memory rows (M17)
   sourceId: number | null;  // content rows only; tie-break after seq (M17)
@@ -129,6 +130,7 @@ export interface TimelineRow {
   label: string;            // "<source>" field of the output line (rule 8)
   text: string;             // row body; the reply shows its first line (rule 8)
 }
+export type TimelinePosition = Pick<TimelineRow, "ts" | "seq" | "sourceId" | "path">;
 
 // M2 tool inputs: the TS shapes of the zod schemas in src/core/tools/registry.ts
 // (impl/04 §2.1, §3.1; impl/05 §3, §6, DECISIONS-r9 V23). The schema is the runtime check.
@@ -147,9 +149,11 @@ export interface CtxSearchInput {
   queries: string[];
   scope?: SearchScope;
   source?: string;
+  sourceId?: number;        // exact indexed source ID; cannot be combined with source
   offset?: number;          // relevance only; with "timeline" -> INVALID_ARGS (M23)
   sort?: SearchSort;
   after?: number;           // timeline only, epoch-ms cursor (M18); with "relevance" -> INVALID_ARGS (M23)
+  cursor?: string;          // timeline continuation, including position within one timestamp
 }
 
 // M3 enforcement parser types (impl/08 §1.1, §2.1, §2.2, §2.3 step 2a, §3.1, §6.2).
