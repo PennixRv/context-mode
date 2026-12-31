@@ -730,7 +730,7 @@ export interface SourcePick {
 
 function namedId(db: DbHandle, label: string): number | null {
   const rows = stmt(db.raw, "SELECT id FROM sources WHERE label = ? ORDER BY id DESC LIMIT 2").all(label) as Array<{ id: number }>;
-  if (rows.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous label " + JSON.stringify(label) + "; search an exact sourceId: " + rows.map((r) => Number(r.id)).join(" or ") });
+  if (rows.length > 1) throw new CtxError("INVALID_ARGS", { field: "source", action: "ambiguous label " + JSON.stringify(label) + "; use an exact source handle such as " + rows.map((r) => sourceHandle(Number(r.id))).join(" or ") });
   return rows.length === 0 ? null : Number(rows[0].id);
 }
 

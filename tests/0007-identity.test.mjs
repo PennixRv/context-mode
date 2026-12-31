@@ -1101,7 +1101,7 @@ describe("ADR-0007: hook run in a non-git project", () => {
     assert.equal(out.stderr, "");
     assert.equal(out.interrupted, false);
     assert.ok(Buffer.byteLength(out.stdout) * 10 < Buffer.byteLength(full), `replaced ${Buffer.byteLength(out.stdout)} bytes`);
-    assert.ok(out.stdout.includes('source:"s'));
+    assert.match(out.stdout, /sourceId:\d+/);
     assert.ok(out.stdout.includes("ctx_search("));
     // The output is indexed in this project's DB, under the config dir in HOME.
     const projects = readdirSync(join(home, ".context-mode", "projects"));
@@ -1151,7 +1151,7 @@ describe("ADR-0007: Claude Code cwd source (D-FU-PS-1)", () => {
     const out = JSON.parse(r.stdout).hookSpecificOutput.updatedToolOutput;
     assert.equal(typeof out, "object");
     assert.ok(Buffer.byteLength(out.stdout) * 10 < Buffer.byteLength(full), `replaced ${Buffer.byteLength(out.stdout)} bytes`);
-    assert.ok(out.stdout.includes('source:"s'));
+    assert.match(out.stdout, /sourceId:\d+/);
     const projects = readdirSync(join(home, ".context-mode", "projects"));
     assert.deepEqual(projects, [keyOf(projectDir)]);
   }
